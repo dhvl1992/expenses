@@ -119,12 +119,12 @@ function wireEvents() {
     if (e.target === $("sheet") || e.target.closest("[data-close]") || e.target.closest("a")) $("sheet").classList.add("hidden");
   });
 
-  // Month switchers (Overview, Transactions, Spending). On Spending the arrows jump a whole quarter / year.
+  // Period arrows (Overview, Spending, Transactions)
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-step]");
     if (!b) return;
-    const byPeriod = !!b.closest("[data-period]");                      // Spending + Transactions jump a whole period
-    month = byPeriod ? addMonths(periodStart(month), Number(b.dataset.step) * spPeriod) : addMonths(month, Number(b.dataset.step));
+    // Overview, Spending, Transactions share one period: the arrows jump a whole month / quarter / year
+    month = addMonths(periodStart(month), Number(b.dataset.step) * spPeriod);
     if (month > thisMonth()) month = thisMonth();
     route();
   });
@@ -181,7 +181,8 @@ function wireEvents() {
   // Trends: financial year arrows
   $("trBar").addEventListener("click", (e) => {
     const b = e.target.closest("[data-trstep]"); if (!b) return;
-    trStart = addMonths(trStart, 12 * Number(b.dataset.trstep));
+    month = addMonths(fyOf(month), 12 * Number(b.dataset.trstep));   // same shared position as the other screens
+    if (month > thisMonth()) month = thisMonth();
     renderTrends();
   });
 
@@ -246,7 +247,7 @@ async function route() {
   });
   window.scrollTo(0, 0);
 
-  document.querySelectorAll("[data-month]").forEach((m) => (m.innerHTML = m.hasAttribute("data-period") ? periodBar() : monthBar()));
+  document.querySelectorAll("[data-month]").forEach((m) => (m.innerHTML = periodBar()));
   if (view === "overview") await renderOverview();
   if (view === "transactions") await renderTransactions();
   if (view === "spending") await renderSpending();
@@ -269,11 +270,6 @@ function setPeriod(p) {
 function periodBar() {
   return `<button data-step="-1" aria-label="Previous">‹</button><b>${periodLabel()}</b>
           <button data-step="1" aria-label="Next" ${addMonths(periodStart(month), spPeriod) > thisMonth() ? "disabled" : ""}>›</button>`;
-}
-function monthBar() {
-  const last = month >= thisMonth();
-  return `<button data-step="-1" aria-label="Previous month">‹</button><b>${monthName(month)}</b>
-          <button data-step="1" aria-label="Next month" ${last ? "disabled" : ""}>›</button>`;
 }
 
 // ================= 4. Data =================
@@ -308,7 +304,7 @@ function totals(rows) {
 async function renderOverview() {
   $("tiles").innerHTML = "";
   let rows;
-  try { rows = await loadMonth(month); }
+  try { rows = (await Promise.all(periodMonths().map(loadMonth))).flat(); }   // month, quarter or FY (shared period)
   catch (e) { $("overviewNote").textContent = "Couldn't load: " + e.message; return; }
   const t = totals(rows);
   $("tiles").innerHTML = [
@@ -317,9 +313,10 @@ async function renderOverview() {
     tile("Invested", rs(t.investment)),
     tile("Savings rate", t.rate == null ? "–" : Math.round(t.rate) + "%"),
   ].join("");
+  const done = periodMonths().filter((m) => m <= thisMonth()).length;
   $("overviewNote").textContent = rows.length
-    ? `${rows.length} entries this month. See Spending for where it went.`
-    : "No entries this month yet. Tap ＋ to add one.";
+    ? `${rows.length} entries in ${periodLabel()}${done < spPeriod ? ` (${done} of ${spPeriod} months so far)` : ""}. See Spending for where it went.`
+    : `No entries in ${periodLabel()} yet. Tap ＋ to add one.`;
   await renderDue();
   const todo = (await loadReview()).length;
   $("reviewCard").classList.toggle("hidden", !todo);
@@ -1184,7 +1181,7 @@ async function deleteRec() {
 const fyOf = (m) => { const [y, mo] = m.split("-").map(Number); return mo >= 4 ? `${y}-04` : `${y - 1}-04`; };
 
 async function renderTrends() {
-  trStart ||= fyOf(thisMonth());
+  trStart = fyOf(month);                                    // the FY containing the month you're on everywhere else
   const ms = monthsBetween(trStart, addMonths(trStart, 11)), y = Number(trStart.slice(0, 4));
   $("trBar").innerHTML = `<button data-trstep="-1" aria-label="Previous year">‹</button><b>FY ${y}–${String(y + 1).slice(2)}</b>
     <button data-trstep="1" aria-label="Next year" ${addMonths(trStart, 12) > thisMonth() ? "disabled" : ""}>›</button>`;

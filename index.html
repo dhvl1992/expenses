@@ -45,8 +45,13 @@
   <p class="sub" id="boot">Loading…</p>
 
   <section data-view="overview" class="hidden">
-    <h1 class="title">Overview</h1>
-    <div class="month" data-month></div>
+    <h1 class="sr-only">Overview</h1>
+    <div class="seg period">
+      <button data-p="1" class="on">Month</button>
+      <button data-p="3">Quarter</button>
+      <button data-p="12">Financial year</button>
+    </div>
+    <div class="month big" data-month data-period></div>
     <a class="card review-card hidden" id="reviewCard" href="#review"><span></span><span class="chev">›</span></a>
     <div id="dueCard"></div>
     <div class="tiles" id="tiles"></div>
