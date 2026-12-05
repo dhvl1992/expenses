@@ -20,7 +20,7 @@ const TABLE = "exp_transactions";
 //   comes back / settles    → transfer (counts nowhere)
 const CATEGORIES = {
   expense:    ["Food & Dining", "Groceries", "Fuel & Commute", "Travel & Trips", "Bills & Recharge", "Subscriptions",
-               "Shopping", "Health", "Education", "Home & Family", "Entertainment", "Gifts & Help", "Cash spends", "Other"],
+               "Shopping", "Health", "Insurance", "Education", "Home & Family", "Entertainment", "Gifts & Help", "Cash spends", "Other"],
   income:     ["Salary", "Interest", "Other income"],
   investment: ["SIP / Mutual fund", "ETF", "Stocks", "PPF / NPS", "FD / RD"],
   transfer:   ["Own account", "Friends (lend / settle)"],
@@ -29,23 +29,31 @@ const CATEGORY_HELP = {
   "Subscriptions": "OTT, DTH, apps, cloud — things you can cancel",
   "Travel & Trips": "Trips. If someone pays back their share, mark that as money back here",
   "Cash spends": "Paying back cash you borrowed and already spent",
+  "Insurance": "Health, car, term insurance premiums",
   "Gifts & Help": "Money given that won't come back",
   "Friends (lend / settle)": "Money that will come back, or settling a loan — not spending",
 };
 
-// Keyword guesses: first match wins, so specific words come before general ones ("amazon prime" before "amazon").
-// Checked against payee name + UPI ID. Your own rules always win over these.
-const KEYWORDS = [
-  ["Subscriptions",    /tata ?play|tatasky|netflix|hotstar|disney|spotify|youtube|prime ?video|amazon ?prime|zee5|sonyliv|jiocinema|google ?one|colab|google ?play|icloud|apple\.com|wynk|gaana|chatgpt|openai|anthropic|claude|canva|notion/],
-  ["Food & Dining",    /swiggy|zomato|domino|pizza|kfc|mcdonald|burger|cafe|restaurant|hotel|dhaba|bakery|sweets|eatclub|starbucks/],
-  ["Groceries",        /blinkit|zepto|bigbasket|instamart|dmart|jiomart|kirana|grocery|provision|dairy|milk|vegetable/],
-  ["Fuel & Commute",   /petrol|hpcl|iocl|indian ?oil|bharat ?petroleum|bpcl|fuel|shell|fastag|toll|parking|rapido|uber|ola\b/],
-  ["Travel & Trips",   /irctc|railway|redbus|makemytrip|goibibo|cleartrip|ixigo|indigo|air ?india|oyo|booking.?com|airbnb/],
-  ["Bills & Recharge", /jio|airtel|vodafone|\bvi\b|bsnl|electricity|dgvcl|mgvcl|ugvcl|pgvcl|torrent|gujarat gas|adani gas|broadband|recharge|bill ?pay|lic\b|insurance/],
-  ["Shopping",         /amazon|flipkart|myntra|meesho|ajio|nykaa|reliance ?digital|croma|decathlon/],
-  ["Health",           /pharma|medical|medico|chemist|hospital|clinic|apollo|1mg|netmeds|diagnostic|lab\b|dr\.? /],
-  ["Education",        /udemy|coursera|nptel|book|stationery|school|college|university|exam/],
+// STRONG keywords beat Paytm tags — only where Paytm is reliably wrong for you:
+//   Netflix / Google Play / Tata Play / ChatGPT → Paytm says "Entertainment"/"Bill Payments"; they are Subscriptions (cancellable)
+//   Indian Railways (local / UTS)               → Paytm says "Travel"; it's the daily train = commute
+const STRONG = [
+  ["Subscriptions",    /tata ?play|tatasky|netflix|hotstar|disney|spotify|youtube|prime ?video|amazon ?prime|zee5|sonyliv|jiocinema|google ?one|google ?play|colab|icloud|apple\.com|wynk|gaana|chatgpt|openai|anthropic|claude|canva|notion/],
+  ["Fuel & Commute",   /indian railways|\buts\b|fastag/],
+  ["Insurance",        /ergo|insurance|\blic\b|life ?insurance|star ?health|policybazaar|acko|digit ?general/],
 ];
+// Normal keywords: used only when a row has no usable Paytm tag. First match wins.
+const KEYWORDS = [
+  ["Food & Dining",    /swiggy|zomato|domino|pizza|kfc|mcdonald|burger|cafe|coffee|restaurant|dhaba|bakery|bake\b|sweets|dabeli|dhokla|khaman|snacks|ice ?cream|kulfi|starbucks|jabsons/],
+  ["Groceries",        /blinkit|zepto|bigbasket|instamart|dmart|avenue supermarts|jiomart|kirana|grocery|provision|general store|departmental|super ?store|dairy|diary|amul|milk|vegetable|grain/],
+  ["Fuel & Commute",   /petrol|hpcl|iocl|indian ?oil|bharat ?petroleum|bpcl|bp mobility|fuel|shell|toll|parking|rapido|uber|ola\b|tyre|motors?\b/],
+  ["Travel & Trips",   /irctc|redbus|makemytrip|goibibo|cleartrip|ixigo|indigo|air ?india|oyo|booking.?com|airbnb|adventure|hospitality/],
+  ["Bills & Recharge", /jio|airtel|vodafone|\bvi\b|bsnl|electricity|energy|vij|dgvcl|mgvcl|ugvcl|pgvcl|torrent|gujarat gas|adani gas|gtpl|broadband|recharge|bill ?pay/],
+  ["Shopping",         /amazon|flipkart|myntra|meesho|ajio|nykaa|croma|reliance ?digital|decathlon|jockey|lenskart|maple|emporium|mens wear|toys|mobile gallery|hardware|diy/],
+  ["Health",           /pharma|medical|medico|chemist|hospital|clinic|apollo|1mg|netmeds|diagnostic|lab\b|dr\.? /],
+  ["Education",        /udemy|coursera|nptel|iit |book|stationery|school|university|exam/],
+];
+
 const PAYEE_LABEL = { expense: "Paid to", income: "Received from", investment: "Invested in", transfer: "To account" };
 
 const VIEWS = ["overview", "spending", "transactions", "review", "trends", "import", "settings", "more", "form", "group"];
@@ -442,25 +450,31 @@ async function saveImport() {
 }
 
 // ================= 9. Categories: rules, keywords, review =================
-// Order: 1) your rule for this payee  2) keyword guess (specific shops)  3) Paytm tag  4) "" = needs review
-// Keywords beat tags only because they are more specific: Paytm tags Tata Play "Bill Payments", we say "Subscriptions".
+// Order: 1) your rule  2) STRONG keyword  3) Paytm tag  4) normal keyword  5) "" = needs review
+// Paytm tags come from the shop's registered business type, so they beat our generic words —
+// except the few STRONG cases above where Paytm is reliably wrong for you.
 function categorize(r) {
   const rule = rules[r.payee_key];
   if (rule) { r.type = rule.type; r.category = rule.category; return r; }
   const text = (r.payee + " " + r.payee_key).toLowerCase();
-  const hit = KEYWORDS.find(([, re]) => re.test(text));
-  if (hit) { r.category = hit[0]; return r; }
+  const strong = STRONG.find(([, re]) => re.test(text));
+  if (strong) { r.category = strong[0]; return r; }
   const tag = tagCategory(r._tag ?? r.raw?.Tags);
-  if (tag) { r.type = tag.type; r.category = tag.category; }
+  if (tag) { r.type = tag.type; r.category = tag.category; return r; }
+  if (tag === false) return r;                       // a "people" tag (Money Transfer …): you decide, no guessing
+  const hit = KEYWORDS.find(([, re]) => re.test(text));
+  if (hit) r.category = hit[0];
   return r;
 }
 
 // Paytm tags ("#🥘 Food", "#🧾 Bill Payments" …) → our categories.
-// Tags about people ("Money Received", "Money Transfer", "Personal") are NOT mapped: you decide those on Review.
+// Tags about people or unclear ones ("Money Received", "Money Transfer", "Miscellaneous", "Services") are NOT mapped:
+// you decide those on Review.
+const ASK_TAGS = /money|transfer|received|miscellaneous|services|personal|other/;
 const TAG_MAP = [
   [/food|dining|restaurant/,        "expense", "Food & Dining"],
   [/grocer/,                        "expense", "Groceries"],
-  [/fuel/,                          "expense", "Fuel & Commute"],
+  [/fuel|commute|taxi|cab|auto/,    "expense", "Fuel & Commute"],
   [/travel/,                        "expense", "Travel & Trips"],
   [/bill|recharge|utilit/,          "expense", "Bills & Recharge"],
   [/subscri|ott/,                   "expense", "Subscriptions"],
@@ -474,6 +488,7 @@ const TAG_MAP = [
 function tagCategory(tag) {
   const t = String(tag || "").toLowerCase().replace(/[^a-z ]/g, " ").trim();   // drop "#" and emoji
   if (!t) return null;
+  if (ASK_TAGS.test(t)) return false;
   const hit = TAG_MAP.find(([re]) => re.test(t));
   return hit ? { type: hit[1], category: hit[2] } : null;
 }

@@ -215,5 +215,6 @@ function parseAmount(v) {
 
 // "Paid to Swiggy Limited" → "Swiggy Limited"
 function cleanPayee(s) {
-  return s.replace(/^(automatic payment for|auto ?pay(ment)? for|paid to|money sent to|sent to|received from|money received from|refund from|transfer to|transferred to|payment to|paid for)\s+/i, "").trim() || s;
+  // "Automatic payment of ₹1950 setup for Google Play" → "Google Play"; "Bill Payment for DGVCL 00806…" → "DGVCL 00806…"
+  return s.replace(/^(automatic payment( of \S+ setup)? for|auto ?pay(ment)? for|paid to|money sent to|sent to|received from|money received from|refund from|transfer to|transferred to|payment to|paid for|recharge of|bill payment (for|of))\s+/i, "").replace(/\s{2,}/g, " ").trim() || s;
 }
