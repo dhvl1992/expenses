@@ -65,6 +65,8 @@ let db = null;
 let month = thisMonth();          // "2026-12" — month shown in Overview + Transactions
 const cache = {};                 // "2026-12" → rows of that month (cleared after any save)
 let typeFilter = "";              // Transactions filter
+let scope = "all";                // search: "all" months, or only "month" on screen
+let searchTimer = null;
 let editing = null;               // row being edited (null = adding new)
 let formType = "expense";
 let userId = null;
@@ -126,7 +128,11 @@ function wireEvents() {
     $("typeFilter").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
     renderTransactions();
   });
-  $("search").addEventListener("input", () => renderTransactions());
+  // Typing searches ALL months in the database (wait 300 ms after the last key, so we don't query per letter)
+  $("search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderTransactions, 300); });
+  $("scope").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (b) setScope(b.dataset.scope);
+  });
   $("list").addEventListener("click", (e) => {
     const r = e.target.closest("[data-id]"); if (r) location.hash = "#edit/" + r.dataset.id;
   });
@@ -482,30 +488,80 @@ const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
 // Jump to Transactions with a search filled in
 function showTransactions(q) {
   $("search").value = q || "";
+  scope = spPeriod === 1 ? "month" : "all";                 // came from a month view → stay in that month
+  $("scope").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.scope === scope));
   typeFilter = "";
   $("typeFilter").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.type === ""));
   location.hash = "#transactions";
 }
 
 // ================= 6. Transactions list =================
+// Two jobs: empty search = browse one month; typed search = find across ALL months (or just this one)
 async function renderTransactions() {
+  const q = $("search").value.trim();
+  const searching = q.length > 0;
+  const everywhere = searching && scope === "all";
+  $("scope").classList.toggle("hidden", !searching);
+  $("txMonth").classList.toggle("hidden", everywhere);
+  $("searchSum").classList.add("hidden");
+
   let rows;
-  try { rows = await loadMonth(month); }
+  try { rows = everywhere ? await searchAll(q) : await loadMonth(month); }
   catch (e) { $("list").innerHTML = `<p class="note">Couldn't load: ${esc(e.message)}</p>`; return; }
 
-  const q = $("search").value.trim().toLowerCase();
-  const shown = rows.filter((r) =>
-    (!typeFilter || r.type === typeFilter) &&
-    (!q || [r.payee, r.category, r.note, r.account].join(" ").toLowerCase().includes(q)));
+  const ql = q.toLowerCase();
+  const shown = rows.filter((r) => (!typeFilter || r.type === typeFilter) &&
+    (!searching || matches(r, ql)));
 
-  if (!shown.length) { $("list").innerHTML = `<p class="empty">${rows.length ? "Nothing matches." : "No entries this month."}</p>`; return; }
+  if (!shown.length) {
+    $("list").innerHTML = `<p class="empty">${searching ? `Nothing matches “${esc(q)}”${everywhere ? " in any month" : ` in ${monthName(month)}`}.` : "No entries this month."}</p>`;
+    return;
+  }
+  if (searching) {
+    const out = shown.filter((r) => r.type === "expense").reduce((a, r) => a + net(r), 0);
+    const dates = shown.map((r) => r.txn_date).sort();
+    const span = dates[0].slice(0, 7) === dates[dates.length - 1].slice(0, 7) ? monthName(dates[0].slice(0, 7))
+      : `${shortMonth(dates[0].slice(0, 7))} ${dates[0].slice(2, 4)} – ${shortMonth(dates[dates.length - 1].slice(0, 7))} ${dates[dates.length - 1].slice(2, 4)}`;
+    $("searchSum").textContent = `${shown.length}${shown.length >= SEARCH_LIMIT ? "+" : ""} payment${shown.length === 1 ? "" : "s"} · ${rs(Math.round(out))} spent · ${span}`;
+    $("searchSum").classList.remove("hidden");
+  }
 
-  // Group by date: one inset card per day
+  // Group by date: one inset card per day (year shown when results span months)
   const byDay = {};
   shown.forEach((r) => (byDay[r.txn_date] ||= []).push(r));
   $("list").innerHTML = Object.entries(byDay).map(([d, list]) => `
-    <p class="label day">${dayName(d)}</p>
+    <p class="label day">${dayName(d, everywhere)}</p>
     <div class="card list-card">${list.map(txnRow).join("")}</div>`).join("");
+}
+
+// Same test in the database and in the browser: words in payee / category / note / account / UPI id, or the exact amount
+function matches(r, ql) {
+  if (/^\d+(\.\d+)?$/.test(ql) && Number(r.amount) === Number(ql)) return true;
+  return [r.payee, r.category, r.note, r.account, r.payee_key].join(" ").toLowerCase().includes(ql);
+}
+
+const SEARCH_LIMIT = 500;
+const searchCache = {};
+async function searchAll(q) {
+  const key = q.toLowerCase();
+  if (searchCache[key]) return searchCache[key];
+  const safe = q.replace(/[,()%*\\]/g, " ").trim();            // characters that would break the filter syntax
+  const like = `%${safe}%`;
+  const ors = ["payee", "category", "note", "account", "payee_key"].map((c) => `${c}.ilike.${like}`);
+  if (/^\d+(\.\d+)?$/.test(safe)) ors.push(`amount.eq.${safe}`);
+  const { data, error } = await db.from(TABLE).select("*").or(ors.join(","))
+    .order("txn_date", { ascending: false }).order("txn_time", { ascending: false, nullsFirst: false })
+    .limit(SEARCH_LIMIT);
+  if (error) { console.error("[exp] search", error); throw error; }
+  log("search all", q, data.length, "rows");
+  searchCache[key] = data;
+  return data;
+}
+
+function setScope(sc) {
+  scope = sc;
+  $("scope").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.scope === sc));
+  renderTransactions();
 }
 
 function txnRow(r) {
@@ -613,7 +669,7 @@ async function deleteRow() {
 }
 
 function showErr(msg) { $("formErr").textContent = msg; $("formErr").classList.remove("hidden"); }
-function clearCache() { Object.keys(cache).forEach((k) => delete cache[k]); reviewRows = null; }
+function clearCache() { Object.keys(cache).forEach((k) => delete cache[k]); Object.keys(searchCache).forEach((k) => delete searchCache[k]); reviewRows = null; }
 
 // ================= 8. Import Paytm file =================
 // Read file → find rows → compare with what's saved → preview → Save only the new ones.
@@ -918,7 +974,7 @@ function monthName(m) {
   const [y, mo] = m.split("-").map(Number);
   return new Date(y, mo - 1, 1).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 }
-function dayName(d) {
+function dayName(d, withYear) {
   const [y, mo, da] = d.split("-").map(Number);
-  return new Date(y, mo - 1, da).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+  return new Date(y, mo - 1, da).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", ...(withYear ? { year: "numeric" } : {}) });
 }

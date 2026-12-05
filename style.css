@@ -140,3 +140,7 @@ main.wrap{padding-bottom:calc(var(--s6) + 58px + env(safe-area-inset-bottom))}
   main.wrap:has(> section[data-view=spending]:not(.hidden)){max-width:1040px}
   .sp-grid{display:grid; grid-template-columns:1fr 1fr; gap:var(--s3); align-items:start}
 }
+
+/* ---------- Search ---------- */
+.seg.scope{margin:-8px 0 var(--s2)}
+#searchSum{margin:0 0 var(--s1)}
