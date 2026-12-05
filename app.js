@@ -75,7 +75,7 @@ let rules = {};                   // payee_key → { type, category }  (your "al
 let reviewRows = null;            // rows with no category yet (cleared after any save)
 let groupKey = null;              // payee being reviewed on the #review/<key> screen
 let groupType = "expense";
-let spPeriod = 1;                 // Spending: months shown (1, 3, 6, 12), ending at `month`
+let spPeriod = 1;                 // Spending: 1 = month, 3 = calendar quarter, 12 = financial year (Apr–Mar)
 let myCats = {};                  // your own categories { expense: ["Pet care"], … } — saved in exp_settings (private)
 
 const $ = (id) => document.getElementById(id);
@@ -113,11 +113,13 @@ function wireEvents() {
     if (e.target === $("sheet") || e.target.closest("[data-close]") || e.target.closest("a")) $("sheet").classList.add("hidden");
   });
 
-  // Month switchers (one in Overview, one in Transactions)
+  // Month switchers (Overview, Transactions, Spending). On Spending the arrows jump a whole quarter / year.
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-step]");
     if (!b) return;
-    month = addMonths(month, Number(b.dataset.step));
+    const onSpending = !!b.closest("section[data-view=spending]");
+    month = onSpending ? addMonths(periodStart(month), Number(b.dataset.step) * spPeriod) : addMonths(month, Number(b.dataset.step));
+    if (month > thisMonth()) month = thisMonth();
     route();
   });
 
@@ -285,16 +287,29 @@ const LEAK_MIN_COUNT = 4, LEAK_MAX_AVG = 300, RISE_MIN = 300, REPEAT_MIN_MONTHS 
 // ---------- Dashboard: fits one phone screen ----------
 //   1. How much? big number + vs usual     2. Where? top 5 categories + Other
 //   3. When? columns (days, or months)      4. Act on? 4 tiles → detail lists
-function periodMonths() { return Array.from({ length: spPeriod }, (_, i) => addMonths(month, i - spPeriod + 1)); }
+// Fixed calendar periods: Month · Quarter (Jan–Mar, Apr–Jun, Jul–Sep, Oct–Dec) · Financial year (Apr–Mar)
+function periodStart(m) {
+  const [y, mo] = m.split("-").map(Number);
+  if (spPeriod === 3) return `${y}-${String(Math.floor((mo - 1) / 3) * 3 + 1).padStart(2, "0")}`;
+  if (spPeriod === 12) return mo >= 4 ? `${y}-04` : `${y - 1}-04`;
+  return m;
+}
+function periodMonths() { const s = periodStart(month); return Array.from({ length: spPeriod }, (_, i) => addMonths(s, i)); }
+// The month the tiles talk about: last month of the period, or this month if the period isn't over
+function refMonth() { const ms = periodMonths(), last = ms[ms.length - 1]; return last > thisMonth() ? thisMonth() : last; }
 function periodLabel() {
-  const ms = periodMonths();
-  return spPeriod === 1 ? monthName(month) : `${shortMonth(ms[0])} – ${monthName(ms[ms.length - 1])}`;
+  const ms = periodMonths(), y = Number(ms[0].slice(0, 4));
+  if (spPeriod === 3) return `${shortMonth(ms[0])} – ${shortMonth(ms[2])} ${y}`;
+  if (spPeriod === 12) return `FY ${y}–${String(y + 1).slice(2)}`;
+  return monthName(month);
 }
 const isSpend = (r) => r.type === "expense";
 
 async function renderSpending() {
-  document.querySelector('section[data-view=spending] [data-month] b').textContent = periodLabel();
-  const ms = periodMonths();
+  const bar = document.querySelector("section[data-view=spending] [data-month]");
+  bar.querySelector("b").textContent = periodLabel();
+  bar.querySelector("[data-step='1']").disabled = addMonths(periodStart(month), spPeriod) > thisMonth();
+  const ms = periodMonths(), rm = refMonth();
   const before = [1, 2, 3].map((n) => addMonths(ms[0], -n));             // for "vs usual"
   let data;
   try { data = await Promise.all([...ms, ...before].map(loadMonth)); }
@@ -313,7 +328,11 @@ async function renderSpending() {
     const d = total - usual, p = usual > 0 ? Math.round((d / usual) * 100) : 0;
     compare = Math.abs(p) < 5 ? `about your usual` :
       `<span class="trend ${d > 0 ? "up" : "down"}">${d > 0 ? "▲" : "▼"} ${Math.abs(p)}%</span> vs usual ${rs(Math.round(usual))}`;
-  } else if (spPeriod > 1) compare = `avg ${rs(Math.round(total / ms.length))} / month`;
+  } else if (spPeriod > 1) {
+    // Unfinished period: average only over months that have happened, or it looks cheaper than it is
+    const done = ms.filter((m) => m <= thisMonth()).length;
+    compare = `avg ${rs(Math.round(total / done))} / month` + (done < ms.length ? ` · ${done} of ${ms.length} months so far` : "");
+  }
 
   // 2. Where — top 5 + Other
   const cats = groupBy(rows, (r) => r.category || "Needs review").filter((g) => g.total > 0);
@@ -330,16 +349,16 @@ async function renderSpending() {
       return { label: String(i + 1), tip: `${dayName(month + "-" + d)}`, v: sumNet(rows.filter((r) => r.txn_date.slice(8, 10) === d)), tick: [1, 8, 15, 22, 29].includes(i + 1) };
     });
   } else {
-    cols = ms.map((mm, i) => ({ label: shortMonth(mm), tip: monthName(mm), v: sumNet(inPeriod[i]), tick: spPeriod <= 6 || i % 2 === 0 }));
+    cols = ms.map((mm, i) => ({ label: shortMonth(mm).slice(0, 3), tip: monthName(mm), v: sumNet(inPeriod[i]), tick: true }));
   }
 
-  // 4. Act on — computed for the last month of the period
-  const lastRows = inPeriod[inPeriod.length - 1];
+  // 4. Act on — computed for the last month of the period (or this month, if the period isn't over)
+  const lastRows = inPeriod[ms.indexOf(rm)] || [];
   const payees = groupBy(rows, payeeOf).filter((g) => g.total > 0);
   const leaks = findLeaks(lastRows), leakSum = leaks.reduce((a, g) => a + g.total, 0);
-  const six = await Promise.all([0, -1, -2, -3, -4, -5].map((n) => loadMonth(addMonths(month, n)).then((r) => r.filter(isSpend))));
+  const six = await Promise.all([0, -1, -2, -3, -4, -5].map((n) => loadMonth(addMonths(rm, n)).then((r) => r.filter(isSpend))));
   const repeats = findRepeats(six), repSum = repeats.reduce((a, g) => a + g.typical, 0);
-  const risingTop = ((await findRising(lastRows, [1, 2, 3].map((n) => addMonths(month, -n)))) || [])[0];
+  const risingTop = ((await findRising(lastRows, rm)) || [])[0];
 
   $("spDash").innerHTML = `
     <div class="hero"><div class="hero-v">${rs(Math.round(total))}</div><div class="hero-k">${compare}</div></div>
@@ -359,9 +378,9 @@ async function renderSpending() {
 
     <div class="tiles act">
       ${actTile("payee", "Top payee", payees[0] ? esc(payees[0].key) : "–", payees[0] ? rs(Math.round(payees[0].total)) : "")}
-      ${actTile("leaks", "Small &amp; frequent", leaks.length ? rs(Math.round(leakSum)) : "None", leaks.length ? `${leaks.length} payee${leaks.length === 1 ? "" : "s"} · ${shortMonth(month)}` : shortMonth(month))}
+      ${actTile("leaks", "Small &amp; frequent", leaks.length ? rs(Math.round(leakSum)) : "None", leaks.length ? `${leaks.length} payee${leaks.length === 1 ? "" : "s"} · ${shortMonth(rm)}` : shortMonth(rm))}
       ${actTile("repeats", "Repeats monthly", repeats.length ? rs(Math.round(repSum)) : "None", repeats.length ? `${rs(Math.round(repSum * 12))} a year` : "")}
-      ${actTile("rising", "Higher than usual", risingTop && risingTop.diff > 0 ? esc(risingTop.c) : "Nothing", risingTop && risingTop.diff > 0 ? `▲ ${rs(Math.round(risingTop.diff))} · ${shortMonth(month)}` : shortMonth(month))}
+      ${actTile("rising", "Higher than usual", risingTop && risingTop.diff > 0 ? esc(risingTop.c) : "Nothing", risingTop && risingTop.diff > 0 ? `▲ ${rs(Math.round(risingTop.diff))} · ${shortMonth(rm)}` : shortMonth(rm))}
     </div>
     </div></div>`;
 }
@@ -390,7 +409,7 @@ async function renderSpDetail(what) {
   $("spBody").innerHTML = "";
   const ms = periodMonths();
   const inPeriod = (await Promise.all(ms.map(loadMonth))).map((r) => r.filter(isSpend));
-  const rows = inPeriod.flat(), total = sumNet(rows), last = inPeriod[inPeriod.length - 1];
+  const rm = refMonth(), rows = inPeriod.flat(), total = sumNet(rows), last = inPeriod[ms.indexOf(rm)] || [];
   const sub = (t) => ($("spdSub").textContent = t);
 
   if (what.startsWith("cat/")) {
@@ -411,12 +430,12 @@ async function renderSpDetail(what) {
   } else if (what === "leaks") {
     const leaks = findLeaks(last), sum = leaks.reduce((a, g) => a + g.total, 0);
     $("spdTitle").textContent = "Small & frequent";
-    sub(`${monthName(month)}: payments of ₹${LEAK_MAX_AVG} or less, ${LEAK_MIN_COUNT}+ times. ${rs(Math.round(sum))} this month ≈ ${rs(Math.round(sum * 12))} a year. Not all are bad — the question is which you'd cut.`);
+    sub(`${monthName(rm)}: payments of ₹${LEAK_MAX_AVG} or less, ${LEAK_MIN_COUNT}+ times. ${rs(Math.round(sum))} this month ≈ ${rs(Math.round(sum * 12))} a year. Not all are bad — the question is which you'd cut.`);
     leaks.length ? listBars(leaks, (g) => `${g.n} × ~${rs(Math.round(g.total / g.n))}`) : ($("spBody").innerHTML = `<p class="empty">None this month.</p>`);
   } else if (what === "rising") {
-    const list = await findRising(last, [1, 2, 3].map((n) => addMonths(month, -n)));
+    const list = await findRising(last, rm);
     $("spdTitle").textContent = "vs usual";
-    sub(`${monthName(month)} vs the average of the 3 months before${month === thisMonth() ? ` (day 1–${Number(today().slice(8, 10))} of each, since this month isn't over)` : ""}.`);
+    sub(`${monthName(rm)} vs the average of the 3 months before${rm === thisMonth() ? ` (day 1–${Number(today().slice(8, 10))} of each, since this month isn't over)` : ""}.`);
     if (list === null) { $("spBody").innerHTML = `<p class="empty">Needs at least 2 earlier months. Import older Paytm files.</p>`; return; }
     if (!list.length) { $("spBody").innerHTML = `<p class="empty">Nothing unusual — every category within ₹${RISE_MIN} of usual.</p>`; return; }
     $("spBody").innerHTML = `<div class="card list-card">${list.map((x) => {
@@ -426,7 +445,7 @@ async function renderSpDetail(what) {
         <span class="trend ${up ? "up" : "down"}">${up ? "▲" : "▼"} ${rs(Math.abs(Math.round(x.diff)))}${p != null ? ` <small>${up ? "+" : ""}${p}%</small>` : ""}</span></div>`;
     }).join("")}</div>`;
   } else if (what === "repeats") {
-    const six = await Promise.all([0, -1, -2, -3, -4, -5].map((n) => loadMonth(addMonths(month, n)).then((r) => r.filter(isSpend))));
+    const six = await Promise.all([0, -1, -2, -3, -4, -5].map((n) => loadMonth(addMonths(rm, n)).then((r) => r.filter(isSpend))));
     const list = findRepeats(six), sum = list.reduce((a, g) => a + g.typical, 0);
     $("spdTitle").textContent = "Repeats monthly";
     sub(`Same payee, similar amount, in 3+ of the last 6 months, plus Subscriptions. ${rs(Math.round(sum))}/month = ${rs(Math.round(sum * 12))}/year. Each is a fixed cost — check you still need it.`);
@@ -461,10 +480,11 @@ function findRepeats(monthsRows) {
     .sort((a, b) => b.typical - a.typical);
 }
 // Compare like with like: day 1–N of this month vs day 1–N of each earlier month. null = not enough history.
-async function findRising(cur, earlierMonths) {
+async function findRising(cur, ref) {
+  const earlierMonths = [1, 2, 3].map((n) => addMonths(ref, -n));
   const earlier = (await Promise.all(earlierMonths.map(loadMonth))).map((r) => r.filter(isSpend)).filter((r) => r.length);
   if (earlier.length < 2) return null;
-  const upTo = month === thisMonth() ? today().slice(8, 10) : "31";
+  const upTo = ref === thisMonth() ? today().slice(8, 10) : "31";
   const same = earlier.map((rows) => rows.filter((r) => r.txn_date.slice(8, 10) <= upTo));
   const key = (r) => r.category || "Needs review";
   const cats = new Set([...cur, ...same.flat()].map(key));
