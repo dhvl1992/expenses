@@ -171,6 +171,11 @@ function wireEvents() {
   $("rDelete").addEventListener("click", deleteRec);
   $("recList").addEventListener("click", (e) => { const r = e.target.closest("[data-rec]"); if (r) location.hash = "#recurring/" + r.dataset.rec; });
 
+  // Settings
+  $("settingsView").addEventListener("click", settingsClick);
+  $("ruleSearch").addEventListener("input", renderRules);
+  $("exportCsv").addEventListener("click", exportCsv);
+
   // Trends: financial year arrows
   $("trBar").addEventListener("click", (e) => {
     const b = e.target.closest("[data-trstep]"); if (!b) return;
@@ -242,6 +247,7 @@ async function route() {
   if (view === "transactions") await renderTransactions();
   if (view === "spending") await renderSpending();
   if (view === "trends") await renderTrends();
+  if (view === "settings") await renderSettings();
   if (view === "recurring") await renderRecurring();
   if (view === "recform") await openRecForm(arg);
   if (view === "spdetail") await renderSpDetail(decodeURIComponent(location.hash.slice(1).split("/").slice(1).join("/")));
@@ -1183,6 +1189,126 @@ async function renderTrends() {
       <div><p class="label">Invested</p><div class="card">${columns(col("investment"), { h: 110, label: "Investments by month" })}</div></div>
       <div><p class="label">Savings rate</p><div class="card">${columns(rateCols, { h: 110, label: "Savings rate by month", short: (v) => Math.round(v) + "%" })}</div></div>
     </div>`;
+}
+
+// ================= 13. Settings =================
+let allRules = [];
+
+async function renderSettings() {
+  // My categories (only yours; built-in ones live in the code)
+  const mine = Object.entries(myCats).flatMap(([type, list]) => (list || []).map((name) => ({ type, name })));
+  $("setCats").innerHTML = mine.length ? `<div class="card list-card">${mine.map((c) => `
+    <div class="set-item" data-cat="${esc(c.name)}" data-type="${c.type}">
+      <div class="row link txn" data-open><div class="who"><b>${esc(c.name)}</b><small>${c.type}</small></div><span class="chev">›</span></div>
+      <div class="set-edit hidden">
+        <div class="newcat"><input class="input" value="${esc(c.name)}" maxlength="40" aria-label="New name"><button class="btn" data-rename>Rename</button></div>
+        <div class="newcat"><select class="input" aria-label="Move payments to">${catsFor(c.type).filter((x) => x !== c.name).map((x) => `<option>${esc(x)}</option>`).join("")}</select>
+          <button class="btn danger" data-delcat>Delete</button></div>
+        <p class="muted help">Delete moves its payments, rules and recurring entries to the category you pick.</p>
+      </div></div>`).join("")}</div>`
+    : `<p class="empty">None yet. Make one with "＋ New category…" in any category list.</p>`;
+
+  // Rules
+  const { data, error } = await db.from("exp_rules").select("*").order("created_at", { ascending: false });
+  if (error) console.error("[exp] rules list", error);
+  allRules = data || [];
+  if (allRules.length) {   // show a readable name next to each UPI id
+    const { data: names } = await db.from(TABLE).select("payee, payee_key").in("payee_key", allRules.map((r) => r.payee_key)).limit(2000);
+    const map = Object.fromEntries((names || []).map((n) => [n.payee_key, n.payee]));
+    allRules.forEach((r) => (r.payee = map[r.payee_key] || ""));
+  }
+  renderRules();
+
+  // Skipped recurring months
+  const items = await loadRecurring(), skipped = settings.skipped || [];
+  $("setSkipped").innerHTML = skipped.length ? `<div class="card list-card">${skipped.map((id) => {
+    const m = id.slice(-7), it = items.find((i) => id === recId(i, m));
+    return `<div class="row txn"><div class="who"><b>${esc(it ? it.name : "Deleted entry")}</b><small>${monthName(m)}</small></div>
+      <button class="btn due-btn" data-unskip="${esc(id)}">Undo skip</button></div>`;
+  }).join("")}</div>` : `<p class="empty">None.</p>`;
+}
+
+function renderRules() {
+  const q = $("ruleSearch").value.trim().toLowerCase();
+  const list = allRules.filter((r) => !q || [r.payee, r.payee_key, r.category].join(" ").toLowerCase().includes(q));
+  $("setRules").innerHTML = list.length ? `<div class="card list-card">${list.map((r) => `
+    <div class="row txn"><div class="who"><b>${esc(r.payee || r.payee_key)}</b><small>${esc(r.payee ? r.payee_key + " · " : "")}${r.type} → ${esc(r.category)}</small></div>
+      <button class="btn due-btn danger" data-delrule="${r.id}">Delete</button></div>`).join("")}</div>`
+    : `<p class="empty">${allRules.length ? "No rule matches." : "No rules yet. Tick \"Always\" on Review to make one."}</p>`;
+}
+
+async function settingsClick(e) {
+  const t = e.target;
+  if (t.closest("[data-open]")) { t.closest(".set-item").querySelector(".set-edit").classList.toggle("hidden"); return; }
+
+  const item = t.closest(".set-item");
+  if (t.closest("[data-rename]")) {
+    const to = item.querySelector("input").value.trim().replace(/\s+/g, " ");
+    if (!to || to === item.dataset.cat) return;
+    if (catsFor(item.dataset.type).some((c) => c.toLowerCase() === to.toLowerCase())) { alertNote("exists"); item.querySelector(".help").textContent = `"${to}" already exists — use Delete and move into it instead.`; return; }
+    await moveCategory(item.dataset.type, item.dataset.cat, to, true, t);
+  }
+  if (t.closest("[data-delcat]")) {
+    const b = t.closest("[data-delcat]");
+    if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Tap again"; return; }
+    await moveCategory(item.dataset.type, item.dataset.cat, item.querySelector("select").value, false, b);
+  }
+  if (t.closest("[data-delrule]")) {
+    const b = t.closest("[data-delrule]");
+    if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Tap again"; return; }
+    const { error } = await db.from("exp_rules").delete().eq("id", b.dataset.delrule);
+    if (error) { console.error("[exp] delete rule", error); return; }
+    const r = allRules.find((x) => x.id === b.dataset.delrule);
+    if (r) delete rules[r.payee_key];
+    allRules = allRules.filter((x) => x.id !== b.dataset.delrule);
+    log("rule deleted", r?.payee_key);
+    renderRules();
+  }
+  if (t.closest("[data-unskip]")) {
+    const id = t.closest("[data-unskip]").dataset.unskip;
+    if (!(await saveSettings({ skipped: (settings.skipped || []).filter((x) => x !== id) }))) { log("unskipped", id); renderSettings(); }
+  }
+}
+
+// Rename (keep=true: the new name replaces it in your list) or delete (move everything into an existing category)
+async function moveCategory(type, from, to, keep, btn) {
+  btn.disabled = true;
+  const now = new Date().toISOString();
+  for (const [table, extra] of [[TABLE, { updated_at: now }], ["exp_rules", {}], ["exp_recurring", {}]]) {
+    const { error } = await db.from(table).update({ category: to, ...extra }).eq("type", type).eq("category", from);
+    if (error) { console.error("[exp] move category", table, error); btn.disabled = false; return; }
+  }
+  const list = (myCats[type] || []).filter((c) => c !== from);
+  if (keep) list.push(to);
+  await saveSettings({ categories: { ...myCats, [type]: list } });
+  Object.values(rules).forEach((r) => { if (r.type === type && r.category === from) r.category = to; });
+  log(keep ? "category renamed" : "category deleted", type, from, "→", to);
+  clearCache();
+  renderSettings();
+}
+
+// Backup: every transaction, all time, as CSV (Supabase gives 1000 rows per call, so page through)
+async function exportCsv() {
+  const b = $("exportCsv"); b.disabled = true; $("exportNote").textContent = "Collecting…";
+  const all = [];
+  for (let start = 0; ; start += 1000) {
+    const { data, error } = await db.from(TABLE).select("*").order("txn_date").order("created_at").range(start, start + 999);
+    if (error) { console.error("[exp] export", error); $("exportNote").textContent = "Couldn't export: " + error.message; b.disabled = false; return; }
+    all.push(...data);
+    if (data.length < 1000) break;
+  }
+  const cols = ["txn_date", "txn_time", "type", "amount", "is_refund", "category", "payee", "payee_key", "account", "note", "source", "ext_id"];
+  const head = ["Date", "Time", "Type", "Amount", "Money back", "Category", "Payee", "UPI ID / A/c", "Account", "Note", "Source", "ID"];
+  const cell = (v) => { const x = String(v ?? ""); return /[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+  const csv = "\uFEFF" + [head, ...all.map((r) => cols.map((c) => r[c]))].map((row) => row.map(cell).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `expenses-backup-${today()}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  log("exported", all.length, "rows");
+  $("exportNote").textContent = `Downloaded ${all.length} transactions.`;
+  b.disabled = false;
 }
 
 // ================= 10. Small helpers =================

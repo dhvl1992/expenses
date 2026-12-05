@@ -164,9 +164,27 @@
     <div id="preview"></div>
   </section>
 
-  <section data-view="settings" class="hidden">
+  <section data-view="settings" class="hidden" id="settingsView">
     <h1 class="title">Settings</h1>
-    <p class="sub">Categories, rules, recurring entries, backup. Coming in Phase 7.</p>
+
+    <p class="label">My categories</p>
+    <div id="setCats"></div>
+    <p class="sub">Rename updates every past payment, rule and recurring entry. Built-in categories can't be renamed.</p>
+
+    <p class="label">Payee rules ("Always use this")</p>
+    <input class="input search" id="ruleSearch" type="search" placeholder="Search rules">
+    <div id="setRules"></div>
+    <p class="sub">Deleting a rule stops it for future imports. Past payments keep their category.</p>
+
+    <p class="label">Skipped recurring months</p>
+    <div id="setSkipped"></div>
+
+    <p class="label">Backup</p>
+    <div class="card fields">
+      <p style="margin:0">Your data lives in Supabase. Download your own copy — opens in Excel.</p>
+      <button class="btn btn-primary" id="exportCsv" type="button">Download all transactions (CSV)</button>
+      <p class="muted help" id="exportNote"></p>
+    </div>
   </section>
 
   <section data-view="more" class="hidden">
