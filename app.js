@@ -4,7 +4,7 @@
 //   1. Setup        2. Start + login      3. Router (one section at a time)
 //   4. Data         5. Overview           6. Transactions list
 //   7. Add / edit form                    8. Import Paytm file (reader is in import.js)
-//   9. Small helpers
+//   9. Categories: rules, keywords, review                         10. Small helpers
 // Debug: open the browser console — every load / save is logged with "[exp]".
 // =========================================================
 
@@ -15,18 +15,41 @@ const SB_URL = "https://yncbwqhytcxkqrlonkkk.supabase.co";
 const SB_KEY = "sb_publishable_Sf-aeTSLVtF1aR2-KUSWMA_ecVQidxd";
 const TABLE = "exp_transactions";
 
-// Default categories (editable in Settings later — Phase 7)
+// Categories (editable in Settings later — Phase 7). One test for each: is the money gone for good?
+//   gone for good           → expense
+//   comes back / settles    → transfer (counts nowhere)
 const CATEGORIES = {
-  expense:    ["Food & Dining", "Groceries", "Fuel & Travel", "Bills & Recharge", "Shopping", "Health", "Education",
-               "Home & Family", "Entertainment", "Gifts & Donations", "Other"],
+  expense:    ["Food & Dining", "Groceries", "Fuel & Commute", "Travel & Trips", "Bills & Recharge", "Subscriptions",
+               "Shopping", "Health", "Education", "Home & Family", "Entertainment", "Gifts & Help", "Cash spends", "Other"],
   income:     ["Salary", "Interest", "Other income"],
   investment: ["SIP / Mutual fund", "ETF", "Stocks", "PPF / NPS", "FD / RD"],
-  transfer:   ["Own account"],
+  transfer:   ["Own account", "Friends (lend / settle)"],
 };
+const CATEGORY_HELP = {
+  "Subscriptions": "OTT, DTH, apps, cloud — things you can cancel",
+  "Travel & Trips": "Trips. If someone pays back their share, mark that as money back here",
+  "Cash spends": "Paying back cash you borrowed and already spent",
+  "Gifts & Help": "Money given that won't come back",
+  "Friends (lend / settle)": "Money that will come back, or settling a loan — not spending",
+};
+
+// Keyword guesses: first match wins, so specific words come before general ones ("amazon prime" before "amazon").
+// Checked against payee name + UPI ID. Your own rules always win over these.
+const KEYWORDS = [
+  ["Subscriptions",    /tata ?play|tatasky|netflix|hotstar|disney|spotify|youtube|prime ?video|amazon ?prime|zee5|sonyliv|jiocinema|google ?one|colab|google ?play|icloud|apple\.com|wynk|gaana|chatgpt|openai|anthropic|claude|canva|notion/],
+  ["Food & Dining",    /swiggy|zomato|domino|pizza|kfc|mcdonald|burger|cafe|restaurant|hotel|dhaba|bakery|sweets|eatclub|starbucks/],
+  ["Groceries",        /blinkit|zepto|bigbasket|instamart|dmart|jiomart|kirana|grocery|provision|dairy|milk|vegetable/],
+  ["Fuel & Commute",   /petrol|hpcl|iocl|indian ?oil|bharat ?petroleum|bpcl|fuel|shell|fastag|toll|parking|rapido|uber|ola\b/],
+  ["Travel & Trips",   /irctc|railway|redbus|makemytrip|goibibo|cleartrip|ixigo|indigo|air ?india|oyo|booking\.com|airbnb/],
+  ["Bills & Recharge", /jio|airtel|vodafone|\bvi\b|bsnl|electricity|dgvcl|mgvcl|ugvcl|pgvcl|torrent|gujarat gas|adani gas|broadband|recharge|bill ?pay|lic\b|insurance/],
+  ["Shopping",         /amazon|flipkart|myntra|meesho|ajio|nykaa|reliance ?digital|croma|decathlon/],
+  ["Health",           /pharma|medical|medico|chemist|hospital|clinic|apollo|1mg|netmeds|diagnostic|lab\b|dr\.? /],
+  ["Education",        /udemy|coursera|nptel|book|stationery|school|college|university|exam/],
+];
 const PAYEE_LABEL = { expense: "Paid to", income: "Received from", investment: "Invested in", transfer: "To account" };
 
-const VIEWS = ["overview", "spending", "transactions", "trends", "import", "settings", "more", "form"];
-const MORE_VIEWS = ["trends", "import", "settings", "more"]; // these light up "More" on the phone tab bar
+const VIEWS = ["overview", "spending", "transactions", "review", "trends", "import", "settings", "more", "form", "group"];
+const MORE_VIEWS = ["trends", "import", "settings", "more", "review", "group"]; // these light up "More" on the phone tab bar
 
 let db = null;
 let month = thisMonth();          // "2026-12" — month shown in Overview + Transactions
@@ -36,6 +59,10 @@ let editing = null;               // row being edited (null = adding new)
 let formType = "expense";
 let userId = null;
 let pending = null;               // Paytm rows waiting for "Save" on the Import screen
+let rules = {};                   // payee_key → { type, category }  (your "always use this" choices)
+let reviewRows = null;            // rows with no category yet (cleared after any save)
+let groupKey = null;              // payee being reviewed on the #review/<key> screen
+let groupType = "expense";
 
 const $ = (id) => document.getElementById(id);
 const log = (...a) => console.log("[exp]", ...a);
@@ -55,6 +82,7 @@ async function start() {
     $("side").classList.remove("hidden");
     $("tabs").classList.remove("hidden");
     wireEvents();
+    await loadRules();
     route();
   } catch (e) {
     console.error("[exp] start failed", e);
@@ -98,6 +126,19 @@ function wireEvents() {
   $("form").addEventListener("submit", saveForm);
   $("fDelete").addEventListener("click", deleteRow);
 
+  // Review: one payee at a time
+  $("reviewList").addEventListener("click", (e) => {
+    const g = e.target.closest("[data-group]"); if (g) location.hash = "#review/" + encodeURIComponent(g.dataset.group);
+  });
+  $("groupType").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (b) setGroupType(b.dataset.type);
+  });
+  $("groupCategory").addEventListener("change", showCategoryHelp);
+  $("groupSave").addEventListener("click", saveGroup);
+  $("groupRows").addEventListener("click", (e) => {
+    const r = e.target.closest("[data-id]"); if (r) location.hash = "#edit/" + r.dataset.id;
+  });
+
   // Import
   $("file").addEventListener("change", readFile);
   $("preview").addEventListener("click", (e) => {
@@ -110,7 +151,7 @@ function wireEvents() {
 // #overview, #spending, #transactions, #trends, #import, #settings, #more, #add/expense, #edit/<id>
 async function route() {
   const [name, arg] = (location.hash.slice(1) || "overview").split("/");
-  const view = name === "add" || name === "edit" ? "form" : VIEWS.includes(name) ? name : "overview";
+  const view = name === "add" || name === "edit" ? "form" : name === "review" && arg ? "group" : VIEWS.includes(name) ? name : "overview";
   log("route", name, arg || "");
 
   document.querySelectorAll("section[data-view]").forEach((s) => s.classList.toggle("hidden", s.dataset.view !== view));
@@ -124,6 +165,9 @@ async function route() {
   if (view === "overview") await renderOverview();
   if (view === "transactions") await renderTransactions();
   if (view === "form") await openForm(name, arg);
+  if (view === "review") await renderReview();
+  if (view === "group") await openGroup(decodeURIComponent(arg));
+  updateReviewBadge();
 }
 
 function monthBar() {
@@ -176,6 +220,9 @@ async function renderOverview() {
   $("overviewNote").textContent = rows.length
     ? `${rows.length} entries this month. Spending breakdown comes in Phase 5.`
     : "No entries this month yet. Tap ＋ to add one.";
+  const todo = (await loadReview()).length;
+  $("reviewCard").classList.toggle("hidden", !todo);
+  $("reviewCard").querySelector("span").textContent = `${todo} payment${todo === 1 ? "" : "s"} need a category`;
 }
 const tile = (k, v) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`;
 
@@ -235,8 +282,11 @@ async function openForm(name, arg) {
     $("fAccount").value = editing.account;
     $("fNote").value = editing.note;
     $("fRefund").checked = !!editing.is_refund;
+    $("fAlwaysLabel").classList.toggle("hidden", !editing.payee_key);
+    $("fAlways").checked = false;
   } else {
     editing = null;
+    $("fAlwaysLabel").classList.add("hidden");
     $("formTitle").textContent = "Add";
     $("form").reset();
     setFormType(CATEGORIES[arg] ? arg : "expense");
@@ -286,6 +336,7 @@ async function saveForm(e) {
   $("fSave").disabled = false;
   if (res.error) { console.error("[exp] save", res.error); return showErr("Couldn't save: " + res.error.message); }
   log(editing ? "updated" : "added", row);
+  if (editing?.payee_key && $("fAlways").checked) await saveRule(editing.payee_key, row.type, row.category);
   clearCache();
   month = row.txn_date.slice(0, 7);          // jump to the month of what you just saved
   location.hash = "#transactions";
@@ -303,7 +354,7 @@ async function deleteRow() {
 }
 
 function showErr(msg) { $("formErr").textContent = msg; $("formErr").classList.remove("hidden"); }
-function clearCache() { Object.keys(cache).forEach((k) => delete cache[k]); }
+function clearCache() { Object.keys(cache).forEach((k) => delete cache[k]); reviewRows = null; }
 
 // ================= 8. Import Paytm file =================
 // Read file → find rows → compare with what's saved → preview → Save only the new ones.
@@ -320,7 +371,7 @@ async function readFile(e) {
 
     // Same row twice inside the file → keep one
     const seen = new Set(), uniq = rows.filter((r) => !seen.has(r.ext_id) && seen.add(r.ext_id));
-    uniq.forEach((r) => (r.category = tagCategory(r._tag)));
+    uniq.forEach(categorize);
 
     const dates = uniq.map((r) => r.txn_date).sort();
     const from = dates[0], to = dates[dates.length - 1];
@@ -390,6 +441,103 @@ async function saveImport() {
   pending = null;
 }
 
+// ================= 9. Categories: rules, keywords, review =================
+// Order: 1) your rule for this payee  2) keyword guess  3) Paytm tag  4) "" = needs review
+function categorize(r) {
+  const rule = rules[r.payee_key];
+  if (rule) { r.type = rule.type; r.category = rule.category; return r; }
+  const text = (r.payee + " " + r.payee_key).toLowerCase();
+  const hit = KEYWORDS.find(([, re]) => re.test(text));
+  r.category = hit ? hit[0] : tagCategory(r._tag);
+  return r;
+}
+
+async function loadRules() {
+  const { data, error } = await db.from("exp_rules").select("payee_key, type, category");
+  if (error) { console.error("[exp] rules", error); return; }
+  rules = Object.fromEntries(data.map((r) => [r.payee_key, { type: r.type, category: r.category }]));
+  log("rules", Object.keys(rules).length);
+}
+
+// Save "always use this for this payee", then fix every un-reviewed row of that payee
+async function saveRule(payeeKey, type, category) {
+  const { error } = await db.from("exp_rules").upsert({ user_id: userId, payee_key: payeeKey, type, category }, { onConflict: "user_id,payee_key" });
+  if (error) { console.error("[exp] save rule", error); alertNote("Saved, but couldn't save the rule: " + error.message); return; }
+  rules[payeeKey] = { type, category };
+  const { error: e2 } = await db.from(TABLE).update({ type, category, updated_at: new Date().toISOString() })
+    .eq("payee_key", payeeKey).eq("category", "");
+  if (e2) console.error("[exp] apply rule", e2);
+  log("rule saved", payeeKey, type, category);
+}
+
+async function loadReview() {
+  if (reviewRows) return reviewRows;
+  const { data, error } = await db.from(TABLE).select("*").eq("category", "")
+    .order("txn_date", { ascending: false }).range(0, 999);
+  if (error) { console.error("[exp] review", error); return []; }
+  reviewRows = data;
+  return data;
+}
+const keyOf = (r) => r.payee_key || r.payee || "(no name)";
+
+async function updateReviewBadge() {
+  const n = (await loadReview()).length;
+  document.querySelectorAll("[data-badge]").forEach((b) => { b.textContent = n || ""; b.classList.toggle("hidden", !n); });
+}
+
+// #review — un-reviewed payments, grouped by payee, biggest first
+async function renderReview() {
+  const rows = await loadReview();
+  if (!rows.length) { $("reviewList").innerHTML = `<p class="empty">All done. Every payment has a category.</p>`; return; }
+  const groups = {};
+  rows.forEach((r) => {
+    const g = (groups[keyOf(r)] ||= { key: keyOf(r), payee: r.payee, out: 0, inn: 0, n: 0 });
+    g.n++; r.is_refund || r.type === "income" ? (g.inn += Number(r.amount)) : (g.out += Number(r.amount));
+  });
+  const list = Object.values(groups).sort((a, b) => b.out + b.inn - (a.out + a.inn));
+  $("reviewList").innerHTML = `<div class="card list-card">${list.map((g) => `
+    <div class="row txn" data-group="${esc(g.key)}">
+      <div class="who"><b>${esc(g.payee || g.key)}</b><small>${g.n} payment${g.n === 1 ? "" : "s"} · ${esc(g.key)}</small></div>
+      <span class="amt ${g.out ? "" : "in"}">${g.out ? "−" + rs(g.out) : "+" + rs(g.inn)}</span></div>`).join("")}</div>`;
+}
+
+// #review/<key> — pick type + category once for all of this payee's payments
+async function openGroup(key) {
+  groupKey = key;
+  const rows = (await loadReview()).filter((r) => keyOf(r) === key);
+  if (!rows.length) { location.hash = "#review"; return; }
+  const anyIn = rows.some((r) => r.is_refund);
+  $("groupTitle").textContent = rows[0].payee || key;
+  $("groupSub").textContent = key + (anyIn ? " · money in shows as + (money back)" : "");
+  $("groupRows").innerHTML = rows.map(txnRow).join("");      // tap one to set it on its own (mixed payments to a friend)
+  $("groupAlways").checked = !!rows[0].payee_key;
+  $("groupAlwaysLabel").classList.toggle("hidden", !rows[0].payee_key);
+  setGroupType(rows[0].type || "expense");
+}
+function setGroupType(type) {
+  groupType = type;
+  $("groupType").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.type === type));
+  $("groupCategory").innerHTML = `<option value="">Choose…</option>` + CATEGORIES[type].map((c) => `<option>${esc(c)}</option>`).join("");
+  showCategoryHelp();
+}
+function showCategoryHelp() { $("groupHelp").textContent = CATEGORY_HELP[$("groupCategory").value] || ""; }
+
+async function saveGroup() {
+  const category = $("groupCategory").value;
+  if (!category) { $("groupHelp").textContent = "Choose a category first."; return; }
+  const rows = (await loadReview()).filter((r) => keyOf(r) === groupKey);
+  $("groupSave").disabled = true;
+  const { error } = await db.from(TABLE).update({ type: groupType, category, updated_at: new Date().toISOString() })
+    .in("id", rows.map((r) => r.id));
+  $("groupSave").disabled = false;
+  if (error) { console.error("[exp] review save", error); $("groupHelp").textContent = "Couldn't save: " + error.message; return; }
+  log("reviewed", groupKey, rows.length, groupType, category);
+  if ($("groupAlways").checked && rows[0].payee_key) await saveRule(rows[0].payee_key, groupType, category);
+  clearCache();
+  location.hash = "#review";
+}
+function alertNote(msg) { console.warn("[exp]", msg); }
+
 // Paytm tag like "#Food" → our category, if it clearly matches one
 function tagCategory(tag) {
   if (!tag) return "";
@@ -397,7 +545,7 @@ function tagCategory(tag) {
   return CATEGORIES.expense.find((c) => c.toLowerCase().split(/[ &/]+/).some((w) => w.length > 3 && t.includes(w))) || "";
 }
 
-// ================= 9. Small helpers =================
+// ================= 10. Small helpers =================
 function loadScript(src) {
   return new Promise((ok, fail) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = fail; document.head.appendChild(s); });
 }

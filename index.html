@@ -21,6 +21,7 @@
   <a href="#overview"     data-nav="overview"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>Overview</a>
   <a href="#spending"     data-nav="spending"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v8h8"/></svg>Spending</a>
   <a href="#transactions" data-nav="transactions"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg>Transactions</a>
+  <a href="#review"       data-nav="review"><svg viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg>Review<b class="badge hidden" data-badge></b></a>
   <a href="#trends"       data-nav="trends"><svg viewBox="0 0 24 24"><path d="M4 18l5-6 4 3 7-9"/></svg>Trends</a>
   <a href="#import"       data-nav="import"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Import Paytm file</a>
   <a href="#settings"     data-nav="settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Settings</a>
@@ -31,7 +32,7 @@
   <a href="#spending"     data-nav="spending"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v8h8"/></svg><span>Spending</span></a>
   <button class="plus" data-open="add" aria-label="Add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
   <a href="#transactions" data-nav="transactions"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg><span>Transactions</span></a>
-  <a href="#more"         data-nav="more"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg><span>More</span></a>
+  <a href="#more"         data-nav="more"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg><span>More</span><b class="badge dot hidden" data-badge></b></a>
 </nav>
 
 <!-- ============ Sections: only ONE is visible at a time ============ -->
@@ -45,6 +46,7 @@
   <section data-view="overview" class="hidden">
     <h1 class="title">Overview</h1>
     <div class="month" data-month></div>
+    <a class="card review-card hidden" id="reviewCard" href="#review"><span></span><span class="chev">›</span></a>
     <div class="tiles" id="tiles"></div>
     <p class="sub" id="overviewNote"></p>
   </section>
@@ -66,6 +68,32 @@
     </div>
     <input class="input search" id="search" type="search" placeholder="Search payee, category, note">
     <div id="list"></div>
+  </section>
+
+  <section data-view="review" class="hidden">
+    <h1 class="title">Review</h1>
+    <p class="sub">Payments without a category, grouped by payee. Pick once — tick "Always" and future ones are done for you.</p>
+    <div id="reviewList"></div>
+  </section>
+
+  <section data-view="group" class="hidden">
+    <a class="back" href="#review">‹ Review</a>
+    <h1 class="title" id="groupTitle"></h1>
+    <p class="sub" id="groupSub"></p>
+    <div class="seg" id="groupType">
+      <button data-type="expense">Expense</button>
+      <button data-type="income">Income</button>
+      <button data-type="investment">Invest</button>
+      <button data-type="transfer">Transfer</button>
+    </div>
+    <div class="card fields" style="margin-top:var(--s2)">
+      <label>Category<select class="input" id="groupCategory"></select></label>
+      <p class="muted help" id="groupHelp"></p>
+      <label class="check" id="groupAlwaysLabel"><input type="checkbox" id="groupAlways"> Always use this for this payee (untick for people, e.g. friends)</label>
+      <button class="btn btn-primary" id="groupSave">Save</button>
+    </div>
+    <p class="label">Payments — tap one to set it on its own</p>
+    <div class="card list-card" id="groupRows"></div>
   </section>
 
   <section data-view="trends" class="hidden">
@@ -90,6 +118,7 @@
   <section data-view="more" class="hidden">
     <h1 class="title">More</h1>
     <div class="card list-card">
+      <a class="row link" href="#review"><span>Review categories <b class="badge hidden" data-badge></b></span><span class="chev">›</span></a>
       <a class="row link" href="#trends"><span>Trends</span><span class="chev">›</span></a>
       <a class="row link" href="#import"><span>Import Paytm file</span><span class="chev">›</span></a>
       <a class="row link" href="#settings"><span>Settings</span><span class="chev">›</span></a>
@@ -113,6 +142,7 @@
       <label><span id="fPayeeLabel">Paid to</span><input class="input" id="fPayee" placeholder="Optional"></label>
       <label>Account<input class="input" id="fAccount" list="accounts" placeholder="Optional, e.g. SBI salary"></label>
       <label>Note<input class="input" id="fNote" placeholder="Optional"></label>
+      <label class="check hidden" id="fAlwaysLabel"><input type="checkbox" id="fAlways"> Always use this category for this payee</label>
       <label class="check" id="fRefundLabel"><input type="checkbox" id="fRefund"> Money back (refund) — reduces expense</label>
       <datalist id="accounts"></datalist>
       <p class="note hidden" id="formErr"></p>
