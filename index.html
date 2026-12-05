@@ -53,7 +53,16 @@
 
   <section data-view="spending" class="hidden">
     <h1 class="title">Spending</h1>
-    <p class="sub">Where your money goes. Coming in Phase 5.</p>
+    <div class="month" data-month></div>
+    <div class="seg" id="spView">
+      <button data-sp="category" class="on">Category</button>
+      <button data-sp="payee">Payee</button>
+      <button data-sp="leaks">Leaks</button>
+      <button data-sp="rising">Rising</button>
+      <button data-sp="repeats">Repeats</button>
+    </div>
+    <p class="sub sp-sum" id="spSummary"></p>
+    <div id="spBody"></div>
   </section>
 
   <section data-view="transactions" class="hidden">

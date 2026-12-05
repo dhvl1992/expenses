@@ -95,3 +95,26 @@ main.wrap{padding-bottom:calc(var(--s6) + 58px + env(safe-area-inset-bottom))}
 .newcat{display:flex; gap:var(--s1); margin-top:-8px}
 .newcat .input{flex:1}
 .newcat .btn{min-height:44px; padding:0 16px}
+
+/* ---------- Spending ---------- */
+#spView{margin-bottom:var(--s2)}
+.sp-sum{margin:0 0 var(--s2); color:var(--ink); font-weight:600}
+.bars{padding:var(--s1) var(--s2)}
+.bar-row{padding:12px 0; border-bottom:.5px solid var(--line); cursor:pointer}
+.drill:last-child .bar-row, .bars > .bar-row:last-child{border-bottom:0}
+.bar-top{display:flex; justify-content:space-between; gap:12px; align-items:baseline}
+.bar-name{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.bar-val{flex:none; font-weight:600; font-variant-numeric:tabular-nums}
+.bar-val small, .trend small{color:var(--muted); font-weight:400; font-size:var(--fs-xs)}
+.bar{height:6px; margin-top:6px; border-radius:var(--r-pill); background:var(--soft); overflow:hidden}
+.bar i{display:block; height:100%; border-radius:var(--r-pill); background:var(--accent)}
+.bar-sub{display:block; margin-top:4px; color:var(--muted); font-size:var(--fs-xs)}
+.drill-body{display:none; padding:0 0 12px 12px; border-bottom:.5px solid var(--line)}
+.drill.open .drill-body{display:block}
+.drill.open .bar-row{border-bottom:0}
+.mini{display:flex; justify-content:space-between; gap:12px; min-height:36px; align-items:center; font-size:var(--fs-sm); cursor:pointer}
+.mini small{color:var(--muted)}
+.mini.link{color:var(--accent); text-decoration:none}
+.trend{flex:none; font-weight:600; font-variant-numeric:tabular-nums}
+.trend.up{color:var(--warn)}
+.trend.down{color:var(--good)}

@@ -73,6 +73,7 @@ let rules = {};                   // payee_key → { type, category }  (your "al
 let reviewRows = null;            // rows with no category yet (cleared after any save)
 let groupKey = null;              // payee being reviewed on the #review/<key> screen
 let groupType = "expense";
+let spView = "category";         // Spending: which of the 5 views
 let myCats = {};                  // your own categories { expense: ["Pet care"], … } — saved in exp_settings (private)
 
 const $ = (id) => document.getElementById(id);
@@ -137,6 +138,20 @@ function wireEvents() {
   $("form").addEventListener("submit", saveForm);
   $("fDelete").addEventListener("click", deleteRow);
 
+  // Spending: 5 views + tap a row to drill down
+  $("spView").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    spView = b.dataset.sp;
+    $("spView").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    renderSpending();
+  });
+  $("spBody").addEventListener("click", (e) => {
+    const t = e.target.closest("[data-toggle]");
+    if (t) { t.parentElement.classList.toggle("open"); return; }
+    const g = e.target.closest("[data-search]");
+    if (g) showTransactions(g.dataset.search);
+  });
+
   // Review: one payee at a time
   $("reviewList").addEventListener("click", (e) => {
     const g = e.target.closest("[data-group]"); if (g) location.hash = "#review/" + encodeURIComponent(g.dataset.group);
@@ -178,6 +193,7 @@ async function route() {
   document.querySelectorAll("[data-month]").forEach((m) => (m.innerHTML = monthBar()));
   if (view === "overview") await renderOverview();
   if (view === "transactions") await renderTransactions();
+  if (view === "spending") await renderSpending();
   if (view === "form") await openForm(name, arg);
   if (view === "review") await renderReview();
   if (view === "group") await openGroup(decodeURIComponent(arg));
@@ -232,13 +248,152 @@ async function renderOverview() {
     tile("Savings rate", t.rate == null ? "–" : Math.round(t.rate) + "%"),
   ].join("");
   $("overviewNote").textContent = rows.length
-    ? `${rows.length} entries this month. Spending breakdown comes in Phase 5.`
+    ? `${rows.length} entries this month. See Spending for where it went.`
     : "No entries this month yet. Tap ＋ to add one.";
   const todo = (await loadReview()).length;
   $("reviewCard").classList.toggle("hidden", !todo);
   $("reviewCard").querySelector("span").textContent = `${todo} payment${todo === 1 ? "" : "s"} need a category`;
 }
 const tile = (k, v) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+
+// ================= 5b. Spending: where does the money go? =================
+// Only expenses count. Money back (refunds, a cousin's share) is subtracted from the same category/payee.
+// 5 questions, 5 views:
+//   Category  — which kind of spending is biggest?
+//   Payee     — who gets most of my money?
+//   Leaks     — small payments I don't notice, but that add up (≥ 4 times, ≤ ₹300 each)
+//   Rising    — what is growing vs my usual (avg of the 3 months before)?
+//   Repeats   — what charges me every month (subscriptions, bills)? Looks back 6 months.
+const LEAK_MIN_COUNT = 4, LEAK_MAX_AVG = 300, RISE_MIN = 300, REPEAT_MIN_MONTHS = 3;
+
+async function renderSpending() {
+  $("spBody").innerHTML = "";
+  const months = [0, -1, -2, -3, -4, -5].map((n) => addMonths(month, n));   // this month + 5 before
+  let byMonth;
+  try { byMonth = await Promise.all(months.map(loadMonth)); }
+  catch (e) { $("spSummary").textContent = "Couldn't load: " + e.message; return; }
+  const spend = (rows) => rows.filter((r) => r.type === "expense");
+  const cur = spend(byMonth[0]);
+  const total = sumNet(cur);
+  $("spSummary").textContent = cur.length ? `${rs(total)} spent in ${monthName(month)}.` : "";
+  if (!cur.length && spView !== "repeats") { $("spBody").innerHTML = `<p class="empty">No spending this month.</p>`; return; }
+
+  if (spView === "category") return spCategory(cur, total);
+  if (spView === "payee") return spPayee(cur, total);
+  if (spView === "leaks") return spLeaks(cur, total);
+  if (spView === "rising") return spRising(cur, byMonth.slice(1, 4).map(spend));
+  if (spView === "repeats") return spRepeats(byMonth.map(spend), months);
+}
+
+const net = (r) => (r.is_refund ? -1 : 1) * Number(r.amount);
+const sumNet = (rows) => rows.reduce((a, r) => a + net(r), 0);
+const payeeOf = (r) => r.payee || r.payee_key || "(no name)";
+function groupBy(rows, keyFn) {
+  const g = {};
+  rows.forEach((r) => { const k = keyFn(r); (g[k] ||= { key: k, total: 0, n: 0, rows: [] }); g[k].total += net(r); g[k].n += r.is_refund ? 0 : 1; g[k].rows.push(r); });
+  return Object.values(g).sort((a, b) => b.total - a.total);
+}
+const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
+
+// One bar row: name, amount, % — bar length = share of the biggest row
+function barRow(name, amount, max, right, sub, attrs = "") {
+  const w = max > 0 ? Math.max(2, (Math.max(amount, 0) / max) * 100) : 0;
+  return `<div class="bar-row" ${attrs}>
+    <div class="bar-top"><span class="bar-name">${esc(name)}</span><span class="bar-val">${rs(amount)}${right ? ` <small>${right}</small>` : ""}</span></div>
+    <div class="bar"><i style="width:${w}%"></i></div>
+    ${sub ? `<small class="bar-sub">${sub}</small>` : ""}</div>`;
+}
+
+function spCategory(cur, total) {
+  const groups = groupBy(cur, (r) => r.category || "Needs review").filter((g) => g.total > 0);
+  const max = groups[0]?.total || 0;
+  $("spBody").innerHTML = `<div class="card bars">${groups.map((g) => {
+    const top = groupBy(g.rows, payeeOf).filter((p) => p.total > 0).slice(0, 5);
+    return `<div class="drill">
+      ${barRow(g.key, g.total, max, pct(g.total, total) + "%", "", `data-toggle role="button" tabindex="0"`)}
+      <div class="drill-body">
+        ${top.map((p) => `<div class="mini" data-search="${esc(p.key)}"><span>${esc(p.key)} <small>${p.n}×</small></span><span>${rs(p.total)}</span></div>`).join("")}
+        <a class="mini link" data-search="${esc(g.key === "Needs review" ? "" : g.key)}">See all ${g.n} payments ›</a>
+      </div></div>`;
+  }).join("")}</div>
+  <p class="sub">Tap a category to see who got the money.</p>`;
+}
+
+function spPayee(cur, total) {
+  const groups = groupBy(cur, payeeOf).filter((g) => g.total > 0).slice(0, 25);
+  const max = groups[0]?.total || 0;
+  $("spBody").innerHTML = `<div class="card bars">${groups.map((g) =>
+    barRow(g.key, g.total, max, pct(g.total, total) + "%", `${g.n} payment${g.n === 1 ? "" : "s"} · ${esc(g.rows[0].category || "Needs review")}`, `data-search="${esc(g.key)}" role="button" tabindex="0"`)
+  ).join("")}</div><p class="sub">Top 25 payees. Tap one to see each payment.</p>`;
+}
+
+function spLeaks(cur, total) {
+  const leaks = groupBy(cur, payeeOf).filter((g) => g.n >= LEAK_MIN_COUNT && g.total / g.n <= LEAK_MAX_AVG && g.total > 0);
+  if (!leaks.length) { $("spBody").innerHTML = `<p class="empty">No leaks this month — no small payment repeated ${LEAK_MIN_COUNT}+ times.</p>`; return; }
+  const sum = leaks.reduce((a, g) => a + g.total, 0), max = leaks[0].total;
+  $("spBody").innerHTML = `
+    <div class="tiles"><div class="tile"><div class="k">Small &amp; frequent</div><div class="v">${rs(sum)}</div></div>
+      <div class="tile"><div class="k">If every month, a year</div><div class="v">${rs(sum * 12)}</div></div></div>
+    <div class="card bars">${leaks.map((g) =>
+      barRow(g.key, g.total, max, "", `${g.n} × ~${rs(Math.round(g.total / g.n))} · ${esc(g.rows[0].category || "Needs review")}`, `data-search="${esc(g.key)}" role="button" tabindex="0"`)
+    ).join("")}</div>
+    <p class="sub">${pct(sum, total)}% of this month's spending came from payments of ₹${LEAK_MAX_AVG} or less, made ${LEAK_MIN_COUNT}+ times. Not all leaks are bad — the daily train is a need. The question is which ones you'd cut.</p>`;
+}
+
+function spRising(cur, prev3) {
+  const withData = prev3.filter((rows) => rows.length);
+  if (withData.length < 2) { $("spBody").innerHTML = `<p class="empty">Needs at least 2 earlier months of data. Import older Paytm files to see this.</p>`; return; }
+  // Month not over yet? Compare like with like: day 1–N of this month vs day 1–N of each earlier month.
+  // (Scaling a whole month down is wrong: bills and subscriptions all land in the first days.)
+  const partial = month === thisMonth();
+  const upTo = partial ? today().slice(8, 10) : "31";
+  const same = withData.map((rows) => rows.filter((r) => r.txn_date.slice(8, 10) <= upTo));
+  const cats = new Set([...cur, ...same.flat()].map((r) => r.category || "Needs review"));
+  const rows = [...cats].map((c) => {
+    const now = sumNet(cur.filter((r) => (r.category || "Needs review") === c));
+    const usual = same.reduce((a, rows_) => a + sumNet(rows_.filter((r) => (r.category || "Needs review") === c)), 0) / same.length;
+    return { c, now, usual, diff: now - usual };
+  }).filter((x) => Math.abs(x.diff) >= RISE_MIN).sort((a, b) => b.diff - a.diff);
+  if (!rows.length) { $("spBody").innerHTML = `<p class="empty">Nothing unusual — every category is within ₹${RISE_MIN} of your usual.</p>`; return; }
+  $("spBody").innerHTML = `<div class="card list-card">${rows.map((x) => {
+    const up = x.diff > 0, p = x.usual > 0 ? Math.round((x.diff / x.usual) * 100) : null;
+    return `<div class="row txn" data-search="${esc(x.c === "Needs review" ? "" : x.c)}">
+      <div class="who"><b>${esc(x.c)}</b><small>${rs(x.now)} now · usual ${rs(Math.round(x.usual))}</small></div>
+      <span class="trend ${up ? "up" : "down"}">${up ? "▲" : "▼"} ${rs(Math.abs(Math.round(x.diff)))}${p != null ? ` <small>${up ? "+" : ""}${p}%</small>` : ""}</span></div>`;
+  }).join("")}</div>
+  <p class="sub">Usual = average of the ${withData.length} months before${partial ? `, counting only day 1–${Number(upTo)} of each, because this month isn't over` : ""}. ▲ spending more than usual, ▼ less.</p>`;
+}
+
+function spRepeats(monthsRows, months) {
+  // Same payee, similar amount, in 3+ of the last 6 months, about once a month → a repeating charge
+  const all = monthsRows.flat().filter((r) => !r.is_refund);
+  const groups = groupBy(all, payeeOf).map((g) => {
+    const seen = new Set(g.rows.map((r) => r.txn_date.slice(0, 7)));
+    const amts = g.rows.map((r) => Number(r.amount)).sort((a, b) => a - b);
+    const typical = amts[Math.floor(amts.length / 2)];
+    const steady = amts[amts.length - 1] <= amts[0] * 1.35 || g.rows[0].category === "Subscriptions";
+    return { ...g, seen: seen.size, typical, steady, perMonth: g.n / seen.size, cat: g.rows[0].category };
+  }).filter((g) => (g.seen >= REPEAT_MIN_MONTHS && g.steady && g.perMonth <= 1.5) || (g.cat === "Subscriptions" && g.seen >= 1))
+    .sort((a, b) => b.typical - a.typical);
+  if (!groups.length) { $("spBody").innerHTML = `<p class="empty">No repeating charges found in ${monthName(months[5])} – ${monthName(months[0])}.</p>`; return; }
+  const monthly = groups.reduce((a, g) => a + g.typical, 0);
+  const max = groups[0].typical;
+  $("spBody").innerHTML = `
+    <div class="tiles"><div class="tile"><div class="k">Repeating, per month</div><div class="v">${rs(monthly)}</div></div>
+      <div class="tile"><div class="k">Per year</div><div class="v">${rs(monthly * 12)}</div></div></div>
+    <div class="card bars">${groups.map((g) =>
+      barRow(g.key, g.typical, max, "/mo", `${esc(g.cat || "Needs review")} · seen in ${g.seen} of 6 months`, `data-search="${esc(g.key)}" role="button" tabindex="0"`)
+    ).join("")}</div>
+    <p class="sub">Charges that came back month after month at about the same amount (${monthName(months[5])} – ${monthName(months[0])}), plus anything in Subscriptions. Each one is a fixed cost — check you still need it.</p>`;
+}
+
+// Jump to Transactions with a search filled in
+function showTransactions(q) {
+  $("search").value = q || "";
+  typeFilter = "";
+  $("typeFilter").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.type === ""));
+  location.hash = "#transactions";
+}
 
 // ================= 6. Transactions list =================
 async function renderTransactions() {
