@@ -55,12 +55,12 @@
 
   <section data-view="spending" class="hidden">
     <h1 class="sr-only">Spending</h1>
-    <div class="seg" id="spPeriod">
+    <div class="seg period" id="spPeriod">
       <button data-p="1" class="on">Month</button>
       <button data-p="3">Quarter</button>
       <button data-p="12">Financial year</button>
     </div>
-    <div class="month big" data-month></div>
+    <div class="month big" data-month data-period></div>
     <div id="spDash"></div>
   </section>
 
@@ -73,8 +73,14 @@
   </section>
 
   <section data-view="transactions" class="hidden">
-    <h1 class="title">Transactions</h1>
-    <div class="month" data-month id="txMonth"></div>
+    <h1 class="sr-only">Transactions</h1>
+    <div class="seg period" id="txPeriod">
+      <button data-p="1" class="on">Month</button>
+      <button data-p="3">Quarter</button>
+      <button data-p="12">Financial year</button>
+    </div>
+    <div class="month big" data-month data-period id="txMonth"></div>
+    <p class="sub sp-sum" id="txSum"></p>
     <div class="seg" id="typeFilter">
       <button data-type="" class="on">All</button>
       <button data-type="expense">Expense</button>
@@ -82,10 +88,10 @@
       <button data-type="investment">Invest</button>
       <button data-type="transfer">Transfer</button>
     </div>
-    <input class="input search" id="search" type="search" placeholder="Search all months: payee, category, note, amount">
+    <input class="input search" id="search" type="search" placeholder="Search all time: name, amount, note">
     <div class="seg scope hidden" id="scope">
       <button data-scope="all" class="on">All time</button>
-      <button data-scope="month">This month</button>
+      <button data-scope="month" id="scopeHere">This month</button>
     </div>
     <p class="sub sp-sum hidden" id="searchSum"></p>
     <div id="list"></div>

@@ -75,7 +75,7 @@ let rules = {};                   // payee_key → { type, category }  (your "al
 let reviewRows = null;            // rows with no category yet (cleared after any save)
 let groupKey = null;              // payee being reviewed on the #review/<key> screen
 let groupType = "expense";
-let spPeriod = 1;                 // Spending: 1 = month, 3 = calendar quarter, 12 = financial year (Apr–Mar)
+let spPeriod = 1;                 // Spending + Transactions (shared): 1 = month, 3 = calendar quarter, 12 = financial year (Apr–Mar)
 let settings = {};                // your private settings (exp_settings.data): { categories: {…}, skipped: [ext_id…] }
 let myCats = {};                  // your own categories { expense: ["Pet care"], … } = settings.categories
 let recItems = null;              // recurring entries (cleared after any change)
@@ -121,8 +121,8 @@ function wireEvents() {
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-step]");
     if (!b) return;
-    const onSpending = !!b.closest("section[data-view=spending]");
-    month = onSpending ? addMonths(periodStart(month), Number(b.dataset.step) * spPeriod) : addMonths(month, Number(b.dataset.step));
+    const byPeriod = !!b.closest("[data-period]");                      // Spending + Transactions jump a whole period
+    month = byPeriod ? addMonths(periodStart(month), Number(b.dataset.step) * spPeriod) : addMonths(month, Number(b.dataset.step));
     if (month > thisMonth()) month = thisMonth();
     route();
   });
@@ -183,13 +183,12 @@ function wireEvents() {
     renderTrends();
   });
 
-  // Spending: period switch, chart taps, drill-down
-  $("spPeriod").addEventListener("click", (e) => {
+  // Period switch — one setting shared by Spending and Transactions, so drill-downs keep the same period
+  document.querySelectorAll(".seg.period").forEach((seg) => seg.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
-    spPeriod = Number(b.dataset.p);
-    $("spPeriod").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    setPeriod(Number(b.dataset.p));
     route();
-  });
+  }));
   $("spDash").addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]");
     if (go) location.hash = "#spending/" + go.dataset.go;
@@ -242,7 +241,7 @@ async function route() {
   });
   window.scrollTo(0, 0);
 
-  document.querySelectorAll("[data-month]").forEach((m) => (m.innerHTML = monthBar()));
+  document.querySelectorAll("[data-month]").forEach((m) => (m.innerHTML = m.hasAttribute("data-period") ? periodBar() : monthBar()));
   if (view === "overview") await renderOverview();
   if (view === "transactions") await renderTransactions();
   if (view === "spending") await renderSpending();
@@ -257,6 +256,15 @@ async function route() {
   updateReviewBadge();
 }
 
+function setPeriod(p) {
+  spPeriod = p;
+  document.querySelectorAll(".seg.period button").forEach((x) => x.classList.toggle("on", Number(x.dataset.p) === p));
+  $("scopeHere").textContent = "This " + ({ 1: "month", 3: "quarter", 12: "year" })[p];
+}
+function periodBar() {
+  return `<button data-step="-1" aria-label="Previous">‹</button><b>${periodLabel()}</b>
+          <button data-step="1" aria-label="Next" ${addMonths(periodStart(month), spPeriod) > thisMonth() ? "disabled" : ""}>›</button>`;
+}
 function monthBar() {
   const last = month >= thisMonth();
   return `<button data-step="-1" aria-label="Previous month">‹</button><b>${monthName(month)}</b>
@@ -463,7 +471,7 @@ async function renderSpDetail(what) {
     $("spdTitle").textContent = cat;
     sub(`${rs(Math.round(sumNet(inCat)))} in ${periodLabel()} · who got it`);
     listBars(groupBy(inCat, payeeOf).filter((g) => g.total > 0), (g) => `${g.n}×`);
-    $("spBody").insertAdjacentHTML("beforeend", spPeriod === 1 ? `<a class="btn" style="width:100%" data-search="${esc(cat === "Needs review" ? "" : cat)}">See each payment</a>` : "");
+    $("spBody").insertAdjacentHTML("beforeend", `<a class="btn" style="width:100%" data-search="${esc(cat === "Needs review" ? "" : cat)}">See each payment</a>`);
   } else if (what === "all") {
     const pos = groupBy(rows, (r) => r.category || "Needs review").filter((g) => g.total > 0);
     const spent = pos.reduce((a, g) => a + g.total, 0);
@@ -555,7 +563,7 @@ const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
 // Jump to Transactions with a search filled in
 function showTransactions(q) {
   $("search").value = q || "";
-  scope = spPeriod === 1 ? "month" : "all";                 // came from a month view → stay in that month
+  scope = "month";                                          // came from Spending → stay in the same period
   $("scope").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.scope === scope));
   typeFilter = "";
   $("typeFilter").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.type === ""));
@@ -573,15 +581,26 @@ async function renderTransactions() {
   $("searchSum").classList.add("hidden");
 
   let rows;
-  try { rows = everywhere ? await searchAll(q) : await loadMonth(month); }
+  try {
+    rows = everywhere ? await searchAll(q)
+      : (await Promise.all(periodMonths().map(loadMonth))).reverse().flat();   // newest month first
+  }
   catch (e) { $("list").innerHTML = `<p class="note">Couldn't load: ${esc(e.message)}</p>`; return; }
 
   const ql = q.toLowerCase();
   const shown = rows.filter((r) => (!typeFilter || r.type === typeFilter) &&
     (!searching || matches(r, ql)));
 
+  // Summary of what's shown (period, filter and search all applied)
+  const spent = shown.filter((r) => r.type === "expense").reduce((a, r) => a + net(r), 0);
+  const income = shown.filter((r) => r.type === "income").reduce((a, r) => a + Number(r.amount), 0);
+  const invested = shown.filter((r) => r.type === "investment").reduce((a, r) => a + Number(r.amount), 0);
+  $("txSum").textContent = everywhere || !shown.length ? "" : [`${shown.length} entr${shown.length === 1 ? "y" : "ies"}`,
+    spent ? `${rs(Math.round(spent))} spent` : "", income ? `${rs(Math.round(income))} income` : "", invested ? `${rs(Math.round(invested))} invested` : ""]
+    .filter(Boolean).join(" · ");
+
   if (!shown.length) {
-    $("list").innerHTML = `<p class="empty">${searching ? `Nothing matches “${esc(q)}”${everywhere ? " in any month" : ` in ${monthName(month)}`}.` : "No entries this month."}</p>`;
+    $("list").innerHTML = `<p class="empty">${searching ? `Nothing matches “${esc(q)}”${everywhere ? " in any month" : ` in ${periodLabel()}`}.` : `No entries in ${periodLabel()}.`}</p>`;
     return;
   }
   if (searching) {
@@ -597,7 +616,7 @@ async function renderTransactions() {
   const byDay = {};
   shown.forEach((r) => (byDay[r.txn_date] ||= []).push(r));
   $("list").innerHTML = Object.entries(byDay).map(([d, list]) => `
-    <p class="label day">${dayName(d, everywhere)}</p>
+    <p class="label day">${dayName(d, everywhere || spPeriod === 12)}</p>
     <div class="card list-card">${list.map(txnRow).join("")}</div>`).join("");
 }
 

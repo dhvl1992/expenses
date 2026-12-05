@@ -98,7 +98,8 @@ main.wrap{padding-bottom:calc(var(--s6) + 58px + env(safe-area-inset-bottom))}
 .newcat .btn{min-height:44px; padding:0 16px}
 
 /* ---------- Spending dashboard ---------- */
-#spPeriod{margin:var(--s1) 0 4px}
+.seg.period{margin:var(--s1) 0 4px}
+#txSum{margin:0 0 var(--s1)}
 .month.big b{font-size:22px; font-weight:700; letter-spacing:-.02em}
 .sr-only{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0)}
 .hero{margin:0 0 12px}
