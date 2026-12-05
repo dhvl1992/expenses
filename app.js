@@ -20,7 +20,8 @@ const TABLE = "exp_transactions";
 //   comes back / settles    → transfer (counts nowhere)
 const CATEGORIES = {
   expense:    ["Food & Dining", "Groceries", "Fuel & Commute", "Travel & Trips", "Bills & Recharge", "Subscriptions",
-               "Shopping", "Health", "Insurance", "Education", "Home & Family", "Entertainment", "Gifts & Help", "Cash spends", "Other"],
+               "Shopping", "Health", "Insurance", "Education", "Home & Family", "Functions & Festivals", "Entertainment",
+               "Gifts & Help", "Cash spends", "Other"],
   income:     ["Salary", "Interest", "Other income"],
   investment: ["SIP / Mutual fund", "ETF", "Stocks", "PPF / NPS", "FD / RD"],
   transfer:   ["Own account", "Friends (lend / settle)"],
@@ -30,6 +31,7 @@ const CATEGORY_HELP = {
   "Travel & Trips": "Trips. If someone pays back their share, mark that as money back here",
   "Cash spends": "Paying back cash you borrowed and already spent",
   "Insurance": "Health, car, term insurance premiums",
+  "Functions & Festivals": "Pooja, weddings, Diwali — one-off events. Keeps your normal month clean",
   "Gifts & Help": "Money given that won't come back",
   "Friends (lend / settle)": "Money that will come back, or settling a loan — not spending",
 };
@@ -71,6 +73,7 @@ let rules = {};                   // payee_key → { type, category }  (your "al
 let reviewRows = null;            // rows with no category yet (cleared after any save)
 let groupKey = null;              // payee being reviewed on the #review/<key> screen
 let groupType = "expense";
+let myCats = {};                  // your own categories { expense: ["Pet care"], … } — saved in exp_settings (private)
 
 const $ = (id) => document.getElementById(id);
 const log = (...a) => console.log("[exp]", ...a);
@@ -90,7 +93,7 @@ async function start() {
     $("side").classList.remove("hidden");
     $("tabs").classList.remove("hidden");
     wireEvents();
-    await loadRules();
+    await Promise.all([loadRules(), loadSettings()]);
     route();
   } catch (e) {
     console.error("[exp] start failed", e);
@@ -142,6 +145,9 @@ function wireEvents() {
     const b = e.target.closest("button"); if (b) setGroupType(b.dataset.type);
   });
   $("groupCategory").addEventListener("change", showCategoryHelp);
+  $("fCategory").addEventListener("change", () => $("fNewCat").classList.toggle("hidden", $("fCategory").value !== NEW));
+  $("fNewCat").querySelector("button").addEventListener("click", () => addCategory(formType, $("fCategory"), $("fNewCat")));
+  $("gNewCat").querySelector("button").addEventListener("click", () => addCategory(groupType, $("groupCategory"), $("gNewCat")));
   $("groupSave").addEventListener("click", saveGroup);
   $("groupRows").addEventListener("click", (e) => {
     const r = e.target.closest("[data-id]"); if (r) location.hash = "#edit/" + r.dataset.id;
@@ -309,17 +315,15 @@ async function openForm(name, arg) {
 function setFormType(type, keepCategory) {
   formType = type;
   $("formType").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.type === type));
-  const cats = CATEGORIES[type].slice();
-  if (keepCategory && !cats.includes(keepCategory)) cats.unshift(keepCategory); // keep an old/custom category
-  $("fCategory").innerHTML = (keepCategory === "" ? `<option value="">Needs review</option>` : "") +
-    cats.map((c) => `<option ${c === keepCategory ? "selected" : ""}>${esc(c)}</option>`).join("");
-  $("fCatLabel").classList.toggle("hidden", type === "transfer");
+  $("fCategory").innerHTML = catOptions(type, keepCategory);
+  $("fNewCat").classList.add("hidden");
   $("fPayeeLabel").textContent = PAYEE_LABEL[type];
   $("fRefundLabel").classList.toggle("hidden", type !== "expense");
 }
 
 async function saveForm(e) {
   e.preventDefault();
+  if ($("fCategory").value === NEW) return showErr("Type the new category name and tap Add first.");
   const amount = Number($("fAmount").value);
   if (!(amount > 0)) return showErr("Enter an amount above 0.");
   if (!$("fDate").value) return showErr("Pick a date.");
@@ -328,7 +332,7 @@ async function saveForm(e) {
     type: formType,
     amount: Math.round(amount * 100) / 100,
     txn_date: $("fDate").value,
-    category: formType === "transfer" ? "Own account" : $("fCategory").value,
+    category: $("fCategory").value,
     payee: $("fPayee").value.trim(),
     account: $("fAccount").value.trim(),
     note: $("fNote").value.trim(),
@@ -573,14 +577,18 @@ async function openGroup(key) {
 function setGroupType(type) {
   groupType = type;
   $("groupType").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.type === type));
-  $("groupCategory").innerHTML = `<option value="">Choose…</option>` + CATEGORIES[type].map((c) => `<option>${esc(c)}</option>`).join("");
+  $("groupCategory").innerHTML = catOptions(type, "");
+  $("gNewCat").classList.add("hidden");
   showCategoryHelp();
 }
-function showCategoryHelp() { $("groupHelp").textContent = CATEGORY_HELP[$("groupCategory").value] || ""; }
+function showCategoryHelp() {
+  $("groupHelp").textContent = CATEGORY_HELP[$("groupCategory").value] || "";
+  $("gNewCat").classList.toggle("hidden", $("groupCategory").value !== NEW);
+}
 
 async function saveGroup() {
   const category = $("groupCategory").value;
-  if (!category) { $("groupHelp").textContent = "Choose a category first."; return; }
+  if (!category || category === NEW) { $("groupHelp").textContent = "Choose a category first."; return; }
   const rows = (await loadReview()).filter((r) => keyOf(r) === groupKey);
   $("groupSave").disabled = true;
   const { error } = await db.from(TABLE).update({ type: groupType, category, updated_at: new Date().toISOString() })
@@ -592,6 +600,47 @@ async function saveGroup() {
   clearCache();
   location.hash = "#review";
 }
+// ---------- Categories list = defaults + your own ----------
+const NEW = "__new";
+function catsFor(type) {
+  const all = [...CATEGORIES[type], ...(myCats[type] || [])];
+  return all.filter((c, i) => all.findIndex((x) => x.toLowerCase() === c.toLowerCase()) === i);
+}
+// <option>s for a category <select>: "Choose…/Needs review", the list, an old category if not in it, "＋ New category…"
+function catOptions(type, selected) {
+  const cats = catsFor(type);
+  if (selected && !cats.includes(selected)) cats.unshift(selected);    // keep an old category on an old entry
+  return (selected ? "" : `<option value="">Choose…</option>`) +
+    cats.map((c) => `<option ${c === selected ? "selected" : ""}>${esc(c)}</option>`).join("") +
+    `<option value="${NEW}">＋ New category…</option>`;
+}
+
+async function loadSettings() {
+  const { data, error } = await db.from("exp_settings").select("data").maybeSingle();
+  if (error) { console.error("[exp] settings", error); return; }
+  myCats = data?.data?.categories || {};
+  log("my categories", myCats);
+}
+
+async function addCategory(type, select, box) {
+  const input = box.querySelector("input");
+  const name = input.value.trim().replace(/\s+/g, " ");
+  if (!name) { input.focus(); return; }
+  if (catsFor(type).some((c) => c.toLowerCase() === name.toLowerCase())) {
+    select.innerHTML = catOptions(type, catsFor(type).find((c) => c.toLowerCase() === name.toLowerCase()));
+  } else {
+    const next = { ...myCats, [type]: [...(myCats[type] || []), name] };
+    const { error } = await db.from("exp_settings").upsert({ user_id: userId, data: { categories: next }, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+    if (error) { console.error("[exp] add category", error); input.setCustomValidity("Couldn't save: " + error.message); input.reportValidity(); return; }
+    myCats = next;
+    log("category added", type, name);
+    select.innerHTML = catOptions(type, name);
+  }
+  input.value = "";
+  box.classList.add("hidden");
+  if (select.id === "groupCategory") showCategoryHelp();
+}
+
 function alertNote(msg) { console.warn("[exp]", msg); }
 
 // ================= 10. Small helpers =================
