@@ -40,7 +40,7 @@ const KEYWORDS = [
   ["Food & Dining",    /swiggy|zomato|domino|pizza|kfc|mcdonald|burger|cafe|restaurant|hotel|dhaba|bakery|sweets|eatclub|starbucks/],
   ["Groceries",        /blinkit|zepto|bigbasket|instamart|dmart|jiomart|kirana|grocery|provision|dairy|milk|vegetable/],
   ["Fuel & Commute",   /petrol|hpcl|iocl|indian ?oil|bharat ?petroleum|bpcl|fuel|shell|fastag|toll|parking|rapido|uber|ola\b/],
-  ["Travel & Trips",   /irctc|railway|redbus|makemytrip|goibibo|cleartrip|ixigo|indigo|air ?india|oyo|booking\.com|airbnb/],
+  ["Travel & Trips",   /irctc|railway|redbus|makemytrip|goibibo|cleartrip|ixigo|indigo|air ?india|oyo|booking.?com|airbnb/],
   ["Bills & Recharge", /jio|airtel|vodafone|\bvi\b|bsnl|electricity|dgvcl|mgvcl|ugvcl|pgvcl|torrent|gujarat gas|adani gas|broadband|recharge|bill ?pay|lic\b|insurance/],
   ["Shopping",         /amazon|flipkart|myntra|meesho|ajio|nykaa|reliance ?digital|croma|decathlon/],
   ["Health",           /pharma|medical|medico|chemist|hospital|clinic|apollo|1mg|netmeds|diagnostic|lab\b|dr\.? /],
@@ -442,14 +442,40 @@ async function saveImport() {
 }
 
 // ================= 9. Categories: rules, keywords, review =================
-// Order: 1) your rule for this payee  2) keyword guess  3) Paytm tag  4) "" = needs review
+// Order: 1) your rule for this payee  2) keyword guess (specific shops)  3) Paytm tag  4) "" = needs review
+// Keywords beat tags only because they are more specific: Paytm tags Tata Play "Bill Payments", we say "Subscriptions".
 function categorize(r) {
   const rule = rules[r.payee_key];
   if (rule) { r.type = rule.type; r.category = rule.category; return r; }
   const text = (r.payee + " " + r.payee_key).toLowerCase();
   const hit = KEYWORDS.find(([, re]) => re.test(text));
-  r.category = hit ? hit[0] : tagCategory(r._tag);
+  if (hit) { r.category = hit[0]; return r; }
+  const tag = tagCategory(r._tag ?? r.raw?.Tags);
+  if (tag) { r.type = tag.type; r.category = tag.category; }
   return r;
+}
+
+// Paytm tags ("#🥘 Food", "#🧾 Bill Payments" …) → our categories.
+// Tags about people ("Money Received", "Money Transfer", "Personal") are NOT mapped: you decide those on Review.
+const TAG_MAP = [
+  [/food|dining|restaurant/,        "expense", "Food & Dining"],
+  [/grocer/,                        "expense", "Groceries"],
+  [/fuel/,                          "expense", "Fuel & Commute"],
+  [/travel/,                        "expense", "Travel & Trips"],
+  [/bill|recharge|utilit/,          "expense", "Bills & Recharge"],
+  [/subscri|ott/,                   "expense", "Subscriptions"],
+  [/medic|health|pharma/,           "expense", "Health"],
+  [/shopping/,                      "expense", "Shopping"],
+  [/education/,                     "expense", "Education"],
+  [/entertain|movie/,               "expense", "Entertainment"],
+  [/rent|household|home/,           "expense", "Home & Family"],
+  [/gift|donation/,                 "expense", "Gifts & Help"],
+];
+function tagCategory(tag) {
+  const t = String(tag || "").toLowerCase().replace(/[^a-z ]/g, " ").trim();   // drop "#" and emoji
+  if (!t) return null;
+  const hit = TAG_MAP.find(([re]) => re.test(t));
+  return hit ? { type: hit[1], category: hit[2] } : null;
 }
 
 async function loadRules() {
@@ -459,13 +485,13 @@ async function loadRules() {
   log("rules", Object.keys(rules).length);
 }
 
-// Save "always use this for this payee", then fix every un-reviewed row of that payee
+// Save "always use this for this payee", then apply it to ALL of that payee's rows (old ones too)
 async function saveRule(payeeKey, type, category) {
   const { error } = await db.from("exp_rules").upsert({ user_id: userId, payee_key: payeeKey, type, category }, { onConflict: "user_id,payee_key" });
   if (error) { console.error("[exp] save rule", error); alertNote("Saved, but couldn't save the rule: " + error.message); return; }
   rules[payeeKey] = { type, category };
   const { error: e2 } = await db.from(TABLE).update({ type, category, updated_at: new Date().toISOString() })
-    .eq("payee_key", payeeKey).eq("category", "");
+    .eq("payee_key", payeeKey);
   if (e2) console.error("[exp] apply rule", e2);
   log("rule saved", payeeKey, type, category);
 }
@@ -475,8 +501,23 @@ async function loadReview() {
   const { data, error } = await db.from(TABLE).select("*").eq("category", "")
     .order("txn_date", { ascending: false }).range(0, 999);
   if (error) { console.error("[exp] review", error); return []; }
-  reviewRows = data;
-  return data;
+
+  // Fill what we can before asking you: rules, keywords, Paytm tags (also fixes rows imported before these existed)
+  const fill = {};                                      // "type|category" → [ids]
+  for (const r of data) {
+    const c = categorize({ ...r });
+    if (c.category) (fill[c.type + "|" + c.category] ||= []).push(r.id);
+  }
+  for (const [k, ids] of Object.entries(fill)) {
+    const [type, category] = k.split("|");
+    const { error: e } = await db.from(TABLE).update({ type, category, updated_at: new Date().toISOString() }).in("id", ids);
+    if (e) { console.error("[exp] auto-fill", e); continue; }
+    log("auto-filled", ids.length, "→", type, category);
+    ids.forEach((id) => (data.find((r) => r.id === id).category = category));
+    Object.keys(cache).forEach((m) => delete cache[m]);  // month totals changed
+  }
+  reviewRows = data.filter((r) => !r.category);
+  return reviewRows;
 }
 const keyOf = (r) => r.payee_key || r.payee || "(no name)";
 
@@ -537,13 +578,6 @@ async function saveGroup() {
   location.hash = "#review";
 }
 function alertNote(msg) { console.warn("[exp]", msg); }
-
-// Paytm tag like "#Food" → our category, if it clearly matches one
-function tagCategory(tag) {
-  if (!tag) return "";
-  const t = tag.toLowerCase();
-  return CATEGORIES.expense.find((c) => c.toLowerCase().split(/[ &/]+/).some((w) => w.length > 3 && t.includes(w))) || "";
-}
 
 // ================= 10. Small helpers =================
 function loadScript(src) {

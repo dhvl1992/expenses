@@ -215,5 +215,5 @@ function parseAmount(v) {
 
 // "Paid to Swiggy Limited" → "Swiggy Limited"
 function cleanPayee(s) {
-  return s.replace(/^(paid to|money sent to|sent to|received from|money received from|refund from|transfer to|transferred to|payment to|paid for)\s+/i, "").trim() || s;
+  return s.replace(/^(automatic payment for|auto ?pay(ment)? for|paid to|money sent to|sent to|received from|money received from|refund from|transfer to|transferred to|payment to|paid for)\s+/i, "").trim() || s;
 }
