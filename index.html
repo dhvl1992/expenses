@@ -22,6 +22,7 @@
   <a href="#spending"     data-nav="spending"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v8h8"/></svg>Spending</a>
   <a href="#transactions" data-nav="transactions"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg>Transactions</a>
   <a href="#review"       data-nav="review"><svg viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg>Review<b class="badge hidden" data-badge></b></a>
+  <a href="#recurring"    data-nav="recurring"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>Recurring</a>
   <a href="#trends"       data-nav="trends"><svg viewBox="0 0 24 24"><path d="M4 18l5-6 4 3 7-9"/></svg>Trends</a>
   <a href="#import"       data-nav="import"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Import Paytm file</a>
   <a href="#settings"     data-nav="settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Settings</a>
@@ -47,6 +48,7 @@
     <h1 class="title">Overview</h1>
     <div class="month" data-month></div>
     <a class="card review-card hidden" id="reviewCard" href="#review"><span></span><span class="chev">›</span></a>
+    <div id="dueCard"></div>
     <div class="tiles" id="tiles"></div>
     <p class="sub" id="overviewNote"></p>
   </section>
@@ -117,8 +119,40 @@
   </section>
 
   <section data-view="trends" class="hidden">
-    <h1 class="title">Trends</h1>
-    <p class="sub">12 months at a glance. Coming in Phase 6.</p>
+    <h1 class="sr-only">Trends</h1>
+    <div class="month big" id="trBar"></div>
+    <div id="trDash"></div>
+  </section>
+
+  <section data-view="recurring" class="hidden">
+    <h1 class="title">Recurring</h1>
+    <p class="sub">Money that doesn't pass through Paytm: salary, SIPs, rent, insurance. Set once — each month Overview asks you to confirm.</p>
+    <div id="recList"></div>
+    <a class="btn btn-primary" style="width:100%" href="#recurring/new">＋ Add recurring entry</a>
+  </section>
+
+  <section data-view="recform" class="hidden">
+    <a class="back" href="#recurring">‹ Recurring</a>
+    <h1 class="title" id="rTitle">New</h1>
+    <div class="seg" id="rType">
+      <button data-type="income">Income</button>
+      <button data-type="investment">Invest</button>
+      <button data-type="expense">Expense</button>
+      <button data-type="transfer">Transfer</button>
+    </div>
+    <form id="rForm" class="card fields" autocomplete="off" style="margin-top:var(--s2)">
+      <label>Name<input class="input" id="rName" placeholder="e.g. Salary, Nifty 50 SIP" required maxlength="60"></label>
+      <label>Usual amount (₹)<input class="input amount" id="rAmount" type="number" inputmode="decimal" step="0.01" min="0.01" required></label>
+      <label>Category<select class="input" id="rCategory" required></select></label>
+      <div class="newcat hidden" id="rNewCat"><input class="input" placeholder="New category name" maxlength="40"><button class="btn" type="button">Add</button></div>
+      <label>Day of month<input class="input" id="rDay" type="number" min="1" max="28" value="1" required></label>
+      <label>Starts from (pick an old month to fill your history)<input class="input" id="rStart" type="month" required></label>
+      <label>Account<input class="input" id="rAccount" placeholder="Optional, e.g. SBI salary"></label>
+      <label class="check"><input type="checkbox" id="rActive" checked> Active (untick to pause)</label>
+      <p class="note hidden" id="rErr"></p>
+      <button class="btn btn-primary" id="rSave" type="submit">Save</button>
+      <button class="btn danger hidden" id="rDelete" type="button">Delete</button>
+    </form>
   </section>
 
   <section data-view="import" class="hidden">
@@ -139,6 +173,7 @@
     <h1 class="title">More</h1>
     <div class="card list-card">
       <a class="row link" href="#review"><span>Review categories <b class="badge hidden" data-badge></b></span><span class="chev">›</span></a>
+      <a class="row link" href="#recurring"><span>Recurring (salary, SIPs)</span><span class="chev">›</span></a>
       <a class="row link" href="#trends"><span>Trends</span><span class="chev">›</span></a>
       <a class="row link" href="#import"><span>Import Paytm file</span><span class="chev">›</span></a>
       <a class="row link" href="#settings"><span>Settings</span><span class="chev">›</span></a>

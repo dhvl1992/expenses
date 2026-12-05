@@ -58,8 +58,8 @@ const KEYWORDS = [
 
 const PAYEE_LABEL = { expense: "Paid to", income: "Received from", investment: "Invested in", transfer: "To account" };
 
-const VIEWS = ["overview", "spending", "spdetail", "transactions", "review", "trends", "import", "settings", "more", "form", "group"];
-const MORE_VIEWS = ["trends", "import", "settings", "more", "review", "group"]; // these light up "More" on the phone tab bar
+const VIEWS = ["overview", "spending", "spdetail", "recurring", "recform", "transactions", "review", "trends", "import", "settings", "more", "form", "group"];
+const MORE_VIEWS = ["trends", "import", "settings", "more", "review", "group", "recurring", "recform"]; // these light up "More" on the phone tab bar
 
 let db = null;
 let month = thisMonth();          // "2026-12" — month shown in Overview + Transactions
@@ -76,7 +76,11 @@ let reviewRows = null;            // rows with no category yet (cleared after an
 let groupKey = null;              // payee being reviewed on the #review/<key> screen
 let groupType = "expense";
 let spPeriod = 1;                 // Spending: 1 = month, 3 = calendar quarter, 12 = financial year (Apr–Mar)
-let myCats = {};                  // your own categories { expense: ["Pet care"], … } — saved in exp_settings (private)
+let settings = {};                // your private settings (exp_settings.data): { categories: {…}, skipped: [ext_id…] }
+let myCats = {};                  // your own categories { expense: ["Pet care"], … } = settings.categories
+let recItems = null;              // recurring entries (cleared after any change)
+let recEditing = null, rType = "income";
+let trStart = null;               // Trends: first month of the financial year shown
 
 const $ = (id) => document.getElementById(id);
 const log = (...a) => console.log("[exp]", ...a);
@@ -146,6 +150,34 @@ function wireEvents() {
   $("form").addEventListener("submit", saveForm);
   $("fDelete").addEventListener("click", deleteRow);
 
+  // Any column chart: tap a column → its value shows in that chart's readout
+  document.addEventListener("click", (e) => {
+    const col = e.target.closest("[data-col]"); if (!col) return;
+    const cc = col.closest(".cc");
+    cc.querySelector(".cc-read").textContent = col.dataset.col;
+    cc.querySelectorAll("[data-col]").forEach((c) => c.classList.toggle("sel", c === col));
+  });
+
+  // Overview: due recurring entries
+  $("dueCard").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-add],[data-skip]"); if (b) dueAction(b);
+  });
+
+  // Recurring form
+  $("rType").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setRType(b.dataset.type); });
+  $("rCategory").addEventListener("change", () => $("rNewCat").classList.toggle("hidden", $("rCategory").value !== NEW));
+  $("rNewCat").querySelector("button").addEventListener("click", () => addCategory(rType, $("rCategory"), $("rNewCat")));
+  $("rForm").addEventListener("submit", saveRec);
+  $("rDelete").addEventListener("click", deleteRec);
+  $("recList").addEventListener("click", (e) => { const r = e.target.closest("[data-rec]"); if (r) location.hash = "#recurring/" + r.dataset.rec; });
+
+  // Trends: financial year arrows
+  $("trBar").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-trstep]"); if (!b) return;
+    trStart = addMonths(trStart, 12 * Number(b.dataset.trstep));
+    renderTrends();
+  });
+
   // Spending: period switch, chart taps, drill-down
   $("spPeriod").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
@@ -154,8 +186,6 @@ function wireEvents() {
     route();
   });
   $("spDash").addEventListener("click", (e) => {
-    const col = e.target.closest("[data-col]");
-    if (col) { $("colRead").innerHTML = col.dataset.col; $("spDash").querySelectorAll("[data-col]").forEach((c) => c.classList.toggle("sel", c === col)); return; }
     const go = e.target.closest("[data-go]");
     if (go) location.hash = "#spending/" + go.dataset.go;
   });
@@ -197,7 +227,7 @@ function wireEvents() {
 async function route() {
   const [name, arg] = (location.hash.slice(1) || "overview").split("/");
   const view = name === "add" || name === "edit" ? "form" : name === "review" && arg ? "group"
-             : name === "spending" && arg ? "spdetail" : VIEWS.includes(name) ? name : "overview";
+             : name === "spending" && arg ? "spdetail" : name === "recurring" && arg ? "recform" : VIEWS.includes(name) ? name : "overview";
   log("route", name, arg || "");
 
   document.querySelectorAll("section[data-view]").forEach((s) => s.classList.toggle("hidden", s.dataset.view !== view));
@@ -211,6 +241,9 @@ async function route() {
   if (view === "overview") await renderOverview();
   if (view === "transactions") await renderTransactions();
   if (view === "spending") await renderSpending();
+  if (view === "trends") await renderTrends();
+  if (view === "recurring") await renderRecurring();
+  if (view === "recform") await openRecForm(arg);
   if (view === "spdetail") await renderSpDetail(decodeURIComponent(location.hash.slice(1).split("/").slice(1).join("/")));
   if (view === "form") await openForm(name, arg);
   if (view === "review") await renderReview();
@@ -268,6 +301,7 @@ async function renderOverview() {
   $("overviewNote").textContent = rows.length
     ? `${rows.length} entries this month. See Spending for where it went.`
     : "No entries this month yet. Tap ＋ to add one.";
+  await renderDue();
   const todo = (await loadReview()).length;
   $("reviewCard").classList.toggle("hidden", !todo);
   $("reviewCard").querySelector("span").textContent = `${todo} payment${todo === 1 ? "" : "s"} need a category`;
@@ -379,7 +413,7 @@ async function renderSpending() {
       </div>`).join("")}</div>
 
     </div><div>
-    <p class="label">When <span class="col-read" id="colRead">Tap a bar</span></p>
+    <p class="label">When</p>
     <div class="card">${columns(cols)}</div>
 
     <div class="tiles act">
@@ -395,14 +429,16 @@ const actTile = (go, k, v, sub) => `<div class="tile act-tile" data-go="${go}" r
 
 // Column chart — plain HTML, FIXED height and text size at every screen width (only bar widths change).
 // One series, one color; tap a column → readout above shows its value.
-function columns(cols) {
+// opt: { h: plot height px, fmt: value → text }. c.text overrides the readout text for one column.
+function columns(cols, opt = {}) {
+  const fmt = opt.fmt || ((v) => rs(Math.round(v)));
   const max = Math.max(...cols.map((c) => c.v), 1);
   const dense = cols.length > 15;
-  return `<div class="cc ${dense ? "dense" : ""}" role="img" aria-label="Spending over time">
-    <div class="cc-max">${rsShort(max)}</div>
-    <div class="cc-plot">${cols.map((c) => `
-      <button class="cc-col" data-col="${esc(`${c.tip}: ${rs(Math.round(c.v))}`)}" aria-label="${esc(`${c.tip}: ${rs(Math.round(c.v))}`)}">
-        <i style="height:${c.v > 0 ? Math.max(2, (c.v / max) * 100) : 0}%"></i></button>`).join("")}</div>
+  return `<div class="cc ${dense ? "dense" : ""}" role="img" aria-label="${esc(opt.label || "Over time")}">
+    <div class="cc-head"><span class="cc-max">${cols.some((c) => c.v > 0) ? (opt.short || rsShort)(max) : "Nothing entered"}</span><span class="cc-read">Tap a bar</span></div>
+    <div class="cc-plot" style="height:${opt.h || 160}px">${cols.map((c) => { const t = esc(`${c.tip}: ${c.text ?? fmt(c.v)}`); return `
+      <button class="cc-col" data-col="${t}" aria-label="${t}">
+        <i style="height:${c.v > 0 ? Math.max(2, (c.v / max) * 100) : 0}%"></i></button>`; }).join("")}</div>
     <div class="cc-axis">${cols.map((c) => `<span>${c.tick ? esc(c.label) : ""}</span>`).join("")}</div>
   </div>`;
 }
@@ -694,7 +730,7 @@ async function deleteRow() {
 }
 
 function showErr(msg) { $("formErr").textContent = msg; $("formErr").classList.remove("hidden"); }
-function clearCache() { Object.keys(cache).forEach((k) => delete cache[k]); Object.keys(searchCache).forEach((k) => delete searchCache[k]); reviewRows = null; }
+function clearCache() { recItems = null; Object.keys(cache).forEach((k) => delete cache[k]); Object.keys(searchCache).forEach((k) => delete searchCache[k]); reviewRows = null; }
 
 // ================= 8. Import Paytm file =================
 // Read file → find rows → compare with what's saved → preview → Save only the new ones.
@@ -946,8 +982,18 @@ function catOptions(type, selected) {
 async function loadSettings() {
   const { data, error } = await db.from("exp_settings").select("data").maybeSingle();
   if (error) { console.error("[exp] settings", error); return; }
-  myCats = data?.data?.categories || {};
-  log("my categories", myCats);
+  settings = data?.data || {};
+  myCats = settings.categories || {};
+  log("settings", settings);
+}
+// Merge a change into your settings and save the whole object (one row per user)
+async function saveSettings(patch) {
+  const next = { ...settings, ...patch };
+  const { error } = await db.from("exp_settings").upsert({ user_id: userId, data: next, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+  if (error) { console.error("[exp] save settings", error); return error; }
+  settings = next;
+  myCats = settings.categories || {};
+  return null;
 }
 
 async function addCategory(type, select, box) {
@@ -958,9 +1004,8 @@ async function addCategory(type, select, box) {
     select.innerHTML = catOptions(type, catsFor(type).find((c) => c.toLowerCase() === name.toLowerCase()));
   } else {
     const next = { ...myCats, [type]: [...(myCats[type] || []), name] };
-    const { error } = await db.from("exp_settings").upsert({ user_id: userId, data: { categories: next }, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+    const error = await saveSettings({ categories: next });
     if (error) { console.error("[exp] add category", error); input.setCustomValidity("Couldn't save: " + error.message); input.reportValidity(); return; }
-    myCats = next;
     log("category added", type, name);
     select.innerHTML = catOptions(type, name);
   }
@@ -970,6 +1015,175 @@ async function addCategory(type, select, box) {
 }
 
 function alertNote(msg) { console.warn("[exp]", msg); }
+
+// ================= 11. Recurring entries (salary, SIPs …) =================
+// Each item makes one entry per month: ext_id "rec-<item id>-<YYYY-MM>". The database refuses a second copy,
+// so "Add" can never double-count. Skipped months are remembered in your settings.
+async function loadRecurring() {
+  if (recItems) return recItems;
+  const { data, error } = await db.from("exp_recurring").select("*").order("created_at");
+  if (error) { console.error("[exp] recurring", error); return []; }
+  recItems = data;
+  return data;
+}
+const recStart = (it) => it.start_month || (it.created_at || today()).slice(0, 7);
+function monthsBetween(a, b) { const out = []; for (let m = a; m <= b; m = addMonths(m, 1)) out.push(m); return out; }
+function recDate(it, m) {
+  const [y, mo] = m.split("-").map(Number);
+  return `${m}-${String(Math.min(it.day || 1, new Date(y, mo, 0).getDate())).padStart(2, "0")}`;
+}
+const recId = (it, m) => `rec-${it.id}-${m}`;
+
+// What's due: every active item, every month from its start to now (this month only once its day has come)
+async function findDue() {
+  const items = (await loadRecurring()).filter((i) => i.active);
+  if (!items.length) return [];
+  const cur = thisMonth(), day = Number(today().slice(8, 10));
+  const from = items.map(recStart).sort()[0];
+  const { data, error } = await db.from(TABLE).select("ext_id").eq("source", "recurring").gte("txn_date", from + "-01").range(0, 4999);
+  if (error) { console.error("[exp] due", error); return []; }
+  const done = new Set([...data.map((r) => r.ext_id), ...(settings.skipped || [])]);
+  return items.map((it) => ({ it, months: monthsBetween(recStart(it), cur)
+    .filter((m) => (m < cur || day >= (it.day || 1)) && !done.has(recId(it, m))) }))
+    .filter((x) => x.months.length);
+}
+
+async function renderDue() {
+  const items = await loadRecurring();
+  if (!items.length) {
+    $("dueCard").innerHTML = `<a class="card review-card" href="#recurring"><span>Salary &amp; SIPs aren't on Paytm — set them up once</span><span class="chev">›</span></a>`;
+    return;
+  }
+  const due = await findDue();
+  $("dueCard").innerHTML = due.length ? `<p class="label">Due — confirm the amount</p><div class="card list-card due">${due.map(({ it, months }) => {
+    const n = months.length, label = n === 1 ? monthName(months[0])
+      : `${n} months · ${shortMonth(months[0])} ${months[0].slice(2, 4)} – ${shortMonth(months[n - 1])} ${months[n - 1].slice(2, 4)}`;
+    return `<div class="row due-row" data-rec="${it.id}">
+      <div class="who"><b>${esc(it.name)}</b><small>${esc(label)} · ${esc(it.category)}</small></div>
+      <input class="input due-amt" type="number" inputmode="decimal" min="0.01" step="0.01" value="${Number(it.amount)}" aria-label="Amount for ${esc(it.name)}">
+      <button class="btn btn-primary due-btn" data-add>Add${n > 1 ? " " + n : ""}</button>
+      <button class="btn due-btn" data-skip>Skip</button></div>`;
+  }).join("")}</div>` : "";
+}
+
+async function dueAction(btn) {
+  const row = btn.closest("[data-rec]"), it = recItems.find((i) => i.id === row.dataset.rec);
+  const months = (await findDue()).find((x) => x.it.id === it.id)?.months || [];
+  if (!months.length) return route();
+  btn.disabled = true;
+  if (btn.hasAttribute("data-skip")) {
+    const err = await saveSettings({ skipped: [...(settings.skipped || []), ...months.map((m) => recId(it, m))] });
+    if (err) { btn.disabled = false; return; }
+    log("skipped", it.name, months);
+  } else {
+    const amount = Math.round(Number(row.querySelector(".due-amt").value) * 100) / 100;
+    if (!(amount > 0)) { btn.disabled = false; row.querySelector(".due-amt").focus(); return; }
+    const rows = months.map((m) => ({ user_id: userId, txn_date: recDate(it, m), type: it.type, amount, category: it.category,
+      payee: it.name, payee_key: "", account: it.account || "", note: "", source: "recurring", ext_id: recId(it, m) }));
+    const { error } = await db.from(TABLE).upsert(rows, { onConflict: "user_id,ext_id", ignoreDuplicates: true });
+    if (error) { console.error("[exp] add due", error); btn.disabled = false; return; }
+    log("added recurring", it.name, months.length, "×", amount);
+  }
+  clearCache();
+  route();
+}
+
+async function renderRecurring() {
+  const items = await loadRecurring();
+  $("recList").innerHTML = items.length ? `<div class="card list-card">${items.map((it) => `
+    <div class="row txn" data-rec="${it.id}">
+      <div class="who"><b>${esc(it.name)}${it.active ? "" : " <small class='muted'>· paused</small>"}</b>
+        <small>${esc(it.category)} · day ${it.day} · from ${monthName(recStart(it))}</small></div>
+      <span class="amt ${it.type === "income" ? "in" : ""}">${it.type === "income" ? "+" : ""}${rs(it.amount)}</span></div>`).join("")}</div>`
+    : `<p class="empty">Nothing yet. Add your salary first — then SIPs.</p>`;
+}
+
+function setRType(type, keep) {
+  rType = type;
+  $("rType").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.type === type));
+  $("rCategory").innerHTML = catOptions(type, keep ?? (type === "income" ? "Salary" : ""));
+  $("rNewCat").classList.add("hidden");
+}
+
+async function openRecForm(arg) {
+  $("rErr").classList.add("hidden");
+  $("rDelete").dataset.armed = ""; $("rDelete").textContent = "Delete";
+  recEditing = arg === "new" ? null : (await loadRecurring()).find((i) => i.id === arg) || null;
+  $("rTitle").textContent = recEditing ? "Edit" : "New recurring";
+  $("rDelete").classList.toggle("hidden", !recEditing);
+  const it = recEditing || { name: "", type: "income", amount: "", category: "Salary", day: 1, start_month: thisMonth(), account: "", active: true };
+  setRType(it.type, it.category);
+  $("rName").value = it.name; $("rAmount").value = it.amount; $("rDay").value = it.day;
+  $("rStart").value = recStart(it); $("rAccount").value = it.account || ""; $("rActive").checked = it.active;
+}
+
+async function saveRec(e) {
+  e.preventDefault();
+  const err = (m) => { $("rErr").textContent = m; $("rErr").classList.remove("hidden"); };
+  if ($("rCategory").value === NEW || !$("rCategory").value) return err("Choose a category.");
+  const row = { name: $("rName").value.trim(), type: rType, amount: Math.round(Number($("rAmount").value) * 100) / 100,
+    category: $("rCategory").value, day: Math.min(28, Math.max(1, Number($("rDay").value) || 1)),
+    start_month: $("rStart").value || thisMonth(), account: $("rAccount").value.trim(), active: $("rActive").checked };
+  if (!row.name) return err("Give it a name.");
+  if (!(row.amount > 0)) return err("Enter an amount above 0.");
+  $("rSave").disabled = true;
+  const res = recEditing ? await db.from("exp_recurring").update(row).eq("id", recEditing.id)
+                         : await db.from("exp_recurring").insert({ ...row, user_id: userId });
+  $("rSave").disabled = false;
+  if (res.error) {
+    console.error("[exp] save recurring", res.error);
+    return err(/start_month/.test(res.error.message) ? "One-time setup missing: run supabase-2-recurring.sql in Supabase (see README)." : "Couldn't save: " + res.error.message);
+  }
+  log(recEditing ? "recurring updated" : "recurring added", row);
+  recItems = null;
+  location.hash = "#overview";                     // Overview now shows what's due (incl. past months)
+}
+
+async function deleteRec() {
+  const b = $("rDelete");
+  if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Tap again — entries already added stay"; return; }
+  const { error } = await db.from("exp_recurring").delete().eq("id", recEditing.id);
+  if (error) { console.error("[exp] delete recurring", error); return; }
+  recItems = null;
+  location.hash = "#recurring";
+}
+
+// ================= 12. Trends: am I doing better over time? =================
+// One financial year (Apr–Mar). 4 small charts, same 12 months, ONE measure each (no shared scale, no legend).
+const fyOf = (m) => { const [y, mo] = m.split("-").map(Number); return mo >= 4 ? `${y}-04` : `${y - 1}-04`; };
+
+async function renderTrends() {
+  trStart ||= fyOf(thisMonth());
+  const ms = monthsBetween(trStart, addMonths(trStart, 11)), y = Number(trStart.slice(0, 4));
+  $("trBar").innerHTML = `<button data-trstep="-1" aria-label="Previous year">‹</button><b>FY ${y}–${String(y + 1).slice(2)}</b>
+    <button data-trstep="1" aria-label="Next year" ${addMonths(trStart, 12) > thisMonth() ? "disabled" : ""}>›</button>`;
+  let data;
+  try { data = await Promise.all(ms.map(loadMonth)); }
+  catch (e) { $("trDash").innerHTML = `<p class="note">Couldn't load: ${esc(e.message)}</p>`; return; }
+  const per = data.map(totals);
+  const sum = (k) => per.reduce((a, t) => a + t[k], 0);
+  const inc = sum("income"), exp = sum("expense"), inv = sum("investment");
+  const rate = inc > 0 ? Math.round(((inc - exp) / inc) * 100) : null;
+  const done = ms.filter((m) => m <= thisMonth()).length;
+  const lbl = (m) => shortMonth(m).slice(0, 3);
+  const col = (k) => ms.map((m, i) => ({ label: lbl(m), tip: monthName(m), v: Math.max(0, per[i][k]), tick: true }));
+  const rateCols = ms.map((m, i) => ({ label: lbl(m), tip: monthName(m), v: Math.max(0, per[i].rate ?? 0), tick: true,
+    text: per[i].rate == null ? "no income entered" : Math.round(per[i].rate) + "%" }));
+
+  $("trDash").innerHTML = `
+    <div class="tiles tr-tiles">
+      ${tile("Income", rsShort(inc))}${tile("Spent", rsShort(exp))}${tile("Invested", rsShort(inv))}
+      ${tile("Savings rate", rate == null ? "–" : rate + "%")}
+    </div>
+    <p class="sub">${done < 12 ? `${done} of 12 months so far. ` : ""}Savings rate = (income − spent) ÷ income.
+      ${inc === 0 ? `<a href="#recurring">No income entered — add your salary in Recurring</a> to see it.` : ""}</p>
+    <div class="tr-grid">
+      <div><p class="label">Income</p><div class="card">${columns(col("income"), { h: 110, label: "Income by month" })}</div></div>
+      <div><p class="label">Spent</p><div class="card">${columns(col("expense"), { h: 110, label: "Spending by month" })}</div></div>
+      <div><p class="label">Invested</p><div class="card">${columns(col("investment"), { h: 110, label: "Investments by month" })}</div></div>
+      <div><p class="label">Savings rate</p><div class="card">${columns(rateCols, { h: 110, label: "Savings rate by month", short: (v) => Math.round(v) + "%" })}</div></div>
+    </div>`;
+}
 
 // ================= 10. Small helpers =================
 function loadScript(src) {

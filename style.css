@@ -123,7 +123,9 @@ main.wrap{padding-bottom:calc(var(--s6) + 58px + env(safe-area-inset-bottom))}
 
 /* columns: fixed 160px plot, fixed 11px text */
 .cc{padding:12px var(--s2) 10px}
-.cc-max{font-size:11px; color:var(--muted); margin-bottom:4px; font-variant-numeric:tabular-nums}
+.cc-head{display:flex; justify-content:space-between; gap:8px; margin-bottom:4px; font-size:11px; font-variant-numeric:tabular-nums}
+.cc-max{color:var(--muted)}
+.cc-read{color:var(--ink); font-weight:600; text-align:right}
 .cc-plot{display:flex; align-items:flex-end; gap:8px; height:160px; border-bottom:1px solid var(--line)}
 .cc.dense .cc-plot, .cc.dense .cc-axis{gap:2px}
 .cc-col{flex:1; height:100%; display:flex; align-items:flex-end; padding:0; border:0; background:none; cursor:pointer; min-width:0}
@@ -156,3 +158,23 @@ main.wrap{padding-bottom:calc(var(--s6) + 58px + env(safe-area-inset-bottom))}
   .sp-grid{display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:var(--s3); align-items:start}
   .tiles.act{grid-template-columns:1fr 1fr}
 }
+
+/* ---------- Due (recurring) ---------- */
+.due-row{flex-wrap:wrap; gap:8px}
+.due-row .who{flex:1 1 100%; min-width:0}
+.due-row .who b{display:block; font-weight:600}
+.due-row .who small{display:block; color:var(--muted); font-size:var(--fs-xs)}
+.due-row .due-amt{flex:1 1 auto}
+.due-amt{width:110px; min-height:40px; padding:0 10px; font-variant-numeric:tabular-nums}
+.due-btn{min-height:40px; padding:0 14px; font-size:var(--fs-sm)}
+#dueCard .review-card{margin-bottom:var(--s2)}
+
+/* ---------- Trends ---------- */
+#trDash{container-type:inline-size}
+.tr-tiles{margin-bottom:8px}
+.tr-grid .card{margin-bottom:var(--s2)}
+@container (min-width:600px){
+  .tr-tiles{grid-template-columns:repeat(4, 1fr)}
+  .tr-grid{display:grid; grid-template-columns:1fr 1fr; gap:0 var(--s2)}
+}
+@media (min-width:900px){ main.wrap:has(> section[data-view=trends]:not(.hidden)){--maxw:1080px} }
