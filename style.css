@@ -73,3 +73,11 @@ main.wrap{padding-bottom:calc(var(--s6) + 58px + env(safe-area-inset-bottom))}
 .sheet-box .card{margin-bottom:var(--s1)}
 .sheet-cancel{width:100%; background:var(--surface)}
 @media (min-width:900px){ .sheet{align-items:center} }
+
+/* ---------- Import ---------- */
+.file-btn{width:100%; margin-bottom:var(--s3)}
+.stats{display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:var(--s2)}
+.preview-actions{display:flex; flex-direction:column; gap:var(--s1); margin:var(--s2) 0 var(--s3)}
+.bad{font-size:var(--fs-xs); color:var(--muted); margin:0; padding-left:var(--s2)}
+.fields .check{flex-direction:row; align-items:center; gap:10px; font-size:var(--fs-sm); color:var(--ink); min-height:44px}
+.fields .check input{width:20px; height:20px; accent-color:var(--accent)}

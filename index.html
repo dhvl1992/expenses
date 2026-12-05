@@ -75,7 +75,11 @@
 
   <section data-view="import" class="hidden">
     <h1 class="title">Import</h1>
-    <p class="sub">Upload your Paytm statement (.xlsx). Coming in Phase 3.</p>
+    <p class="sub">Paytm → Balance &amp; History → Download statement (Excel). Upload it here any time: mid-month or after. Rows already saved are skipped.</p>
+    <label class="btn btn-primary file-btn">Choose Paytm file
+      <input type="file" id="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>
+    </label>
+    <div id="preview"></div>
   </section>
 
   <section data-view="settings" class="hidden">
@@ -109,6 +113,7 @@
       <label><span id="fPayeeLabel">Paid to</span><input class="input" id="fPayee" placeholder="Optional"></label>
       <label>Account<input class="input" id="fAccount" list="accounts" placeholder="Optional, e.g. SBI salary"></label>
       <label>Note<input class="input" id="fNote" placeholder="Optional"></label>
+      <label class="check" id="fRefundLabel"><input type="checkbox" id="fRefund"> Money back (refund) — reduces expense</label>
       <datalist id="accounts"></datalist>
       <p class="note hidden" id="formErr"></p>
       <button class="btn btn-primary" id="fSave" type="submit">Save</button>
@@ -131,6 +136,7 @@
   </div>
 </div>
 
+<script src="import.js"></script>
 <script src="app.js"></script>
 <!-- Shared top bar (logo → home, account menu). Keep this as the last line of <body>. -->
 <script src="/topbar.js"></script>

@@ -3,7 +3,8 @@
 // Read top to bottom:
 //   1. Setup        2. Start + login      3. Router (one section at a time)
 //   4. Data         5. Overview           6. Transactions list
-//   7. Add / edit form                    8. Small helpers
+//   7. Add / edit form                    8. Import Paytm file (reader is in import.js)
+//   9. Small helpers
 // Debug: open the browser console — every load / save is logged with "[exp]".
 // =========================================================
 
@@ -33,6 +34,8 @@ const cache = {};                 // "2026-12" → rows of that month (cleared a
 let typeFilter = "";              // Transactions filter
 let editing = null;               // row being edited (null = adding new)
 let formType = "expense";
+let userId = null;
+let pending = null;               // Paytm rows waiting for "Save" on the Import screen
 
 const $ = (id) => document.getElementById(id);
 const log = (...a) => console.log("[exp]", ...a);
@@ -48,6 +51,7 @@ async function start() {
     $("boot").classList.add("hidden");
     if (!session) { log("not logged in"); $("login").classList.remove("hidden"); return; }
     log("logged in as", session.user.email);
+    userId = session.user.id;
     $("side").classList.remove("hidden");
     $("tabs").classList.remove("hidden");
     wireEvents();
@@ -93,6 +97,13 @@ function wireEvents() {
   });
   $("form").addEventListener("submit", saveForm);
   $("fDelete").addEventListener("click", deleteRow);
+
+  // Import
+  $("file").addEventListener("change", readFile);
+  $("preview").addEventListener("click", (e) => {
+    if (e.target.closest("#importSave")) saveImport();
+    if (e.target.closest("#importCancel")) { pending = null; $("preview").innerHTML = ""; }
+  });
 }
 
 // ================= 3. Router: one section at a time =================
@@ -223,6 +234,7 @@ async function openForm(name, arg) {
     $("fPayee").value = editing.payee;
     $("fAccount").value = editing.account;
     $("fNote").value = editing.note;
+    $("fRefund").checked = !!editing.is_refund;
   } else {
     editing = null;
     $("formTitle").textContent = "Add";
@@ -245,6 +257,7 @@ function setFormType(type, keepCategory) {
     cats.map((c) => `<option ${c === keepCategory ? "selected" : ""}>${esc(c)}</option>`).join("");
   $("fCatLabel").classList.toggle("hidden", type === "transfer");
   $("fPayeeLabel").textContent = PAYEE_LABEL[type];
+  $("fRefundLabel").classList.toggle("hidden", type !== "expense");
 }
 
 async function saveForm(e) {
@@ -261,6 +274,7 @@ async function saveForm(e) {
     payee: $("fPayee").value.trim(),
     account: $("fAccount").value.trim(),
     note: $("fNote").value.trim(),
+    is_refund: formType === "expense" && $("fRefund").checked,
   };
   $("fSave").disabled = true;
   let res;
@@ -291,7 +305,99 @@ async function deleteRow() {
 function showErr(msg) { $("formErr").textContent = msg; $("formErr").classList.remove("hidden"); }
 function clearCache() { Object.keys(cache).forEach((k) => delete cache[k]); }
 
-// ================= 8. Small helpers =================
+// ================= 8. Import Paytm file =================
+// Read file → find rows → compare with what's saved → preview → Save only the new ones.
+// The database also refuses duplicates (unique user_id + ext_id), so a double tap can't double-save.
+async function readFile(e) {
+  const file = e.target.files[0];
+  e.target.value = "";                                   // allow picking the same file again
+  if (!file) return;
+  pending = null;
+  $("preview").innerHTML = `<p class="sub">Reading ${esc(file.name)}…</p>`;
+  try {
+    const { rows, bad } = parsePaytm(await readSheets(file));
+    if (!rows.length) throw new Error("No transactions found in this file.");
+
+    // Same row twice inside the file → keep one
+    const seen = new Set(), uniq = rows.filter((r) => !seen.has(r.ext_id) && seen.add(r.ext_id));
+    uniq.forEach((r) => (r.category = tagCategory(r._tag)));
+
+    const dates = uniq.map((r) => r.txn_date).sort();
+    const from = dates[0], to = dates[dates.length - 1];
+    const saved = await savedIds(from, to);
+    const fresh = uniq.filter((r) => !saved.has(r.ext_id));
+    pending = { fresh, to };
+    log("import preview", { file: file.name, inFile: rows.length, unique: uniq.length, alreadySaved: uniq.length - fresh.length, fresh: fresh.length });
+
+    const out = fresh.filter((r) => !r.is_refund).reduce((a, r) => a + r.amount, 0);
+    const inn = fresh.filter((r) => r.is_refund).reduce((a, r) => a + r.amount, 0);
+    $("preview").innerHTML = `
+      <p class="label">${esc(file.name)}</p>
+      <div class="card list-card">
+        <div class="row"><span>Dates</span><span class="muted">${dayName(from)} – ${dayName(to)}</span></div>
+        <div class="row"><span>Rows in file</span><span class="muted">${rows.length}</span></div>
+        <div class="row"><span>Already saved (skipped)</span><span class="muted">${uniq.length - fresh.length}</span></div>
+        <div class="row"><span><b>New</b></span><span><b>${fresh.length}</b></span></div>
+        ${fresh.length ? `<div class="row"><span>Money out (new)</span><span>${rs(out)}</span></div>
+        <div class="row"><span>Money in (new)</span><span class="amt in">${rs(inn)}</span></div>` : ""}
+      </div>
+      ${bad.length ? `<p class="label">Skipped ${bad.length} unreadable row(s)</p>
+        <div class="card"><ul class="bad">${bad.slice(0, 5).map((b) => `<li>Line ${b.line}: ${esc(b.why)}</li>`).join("")}</ul></div>` : ""}
+      <div class="preview-actions">
+        ${fresh.length ? `<button class="btn btn-primary" id="importSave">Save ${fresh.length} new entr${fresh.length === 1 ? "y" : "ies"}</button>`
+                       : `<p class="sub" style="margin:0">Nothing new — everything in this file is already saved.</p>`}
+        <button class="btn" id="importCancel">${fresh.length ? "Cancel" : "Done"}</button>
+      </div>
+      ${fresh.length ? `<p class="label">New entries${fresh.length > 30 ? " (first 30)" : ""}</p>
+        <div class="card list-card">${fresh.slice(0, 30).map(txnRow).join("")}</div>` : ""}`;
+  } catch (err) {
+    console.error("[exp] import", err);
+    $("preview").innerHTML = `<p class="note">${esc(err.message)}</p>`;
+  }
+}
+
+// ext_ids already saved between two dates (Supabase returns max 1000 rows per call, so page through)
+async function savedIds(from, to) {
+  const ids = new Set();
+  for (let start = 0; ; start += 1000) {
+    const { data, error } = await db.from(TABLE).select("ext_id").eq("source", "paytm")
+      .gte("txn_date", from).lte("txn_date", to).range(start, start + 999);
+    if (error) throw new Error("Couldn't check saved rows: " + error.message);
+    data.forEach((r) => ids.add(r.ext_id));
+    if (data.length < 1000) return ids;
+  }
+}
+
+async function saveImport() {
+  if (!pending?.fresh.length) return;
+  $("importSave").disabled = true;
+  $("importSave").textContent = "Saving…";
+  const rows = pending.fresh.map(({ _tag, ...r }) => ({ ...r, user_id: userId }));
+  for (let i = 0; i < rows.length; i += 500) {
+    const { error } = await db.from(TABLE).upsert(rows.slice(i, i + 500), { onConflict: "user_id,ext_id", ignoreDuplicates: true });
+    if (error) {
+      console.error("[exp] import save", error);
+      $("preview").insertAdjacentHTML("afterbegin", `<p class="note">Couldn't save: ${esc(error.message)}. Rows saved so far stay saved; upload again to finish.</p>`);
+      $("importSave").disabled = false; $("importSave").textContent = "Try again";
+      return;
+    }
+    log("import saved", Math.min(i + 500, rows.length), "/", rows.length);
+  }
+  clearCache();
+  month = pending.to.slice(0, 7);
+  $("preview").innerHTML = `<div class="card"><p style="margin:0 0 var(--s2)"><b>Saved ${rows.length} entries.</b> They show as "Needs review" until they have a category (rules come next).</p>
+    <a class="btn btn-primary" style="width:100%" href="#transactions">See transactions</a></div>`;
+  pending = null;
+}
+
+// Paytm tag like "#Food" → our category, if it clearly matches one
+function tagCategory(tag) {
+  if (!tag) return "";
+  const t = tag.toLowerCase();
+  return CATEGORIES.expense.find((c) => c.toLowerCase().split(/[ &/]+/).some((w) => w.length > 3 && t.includes(w))) || "";
+}
+
+// ================= 9. Small helpers =================
 function loadScript(src) {
   return new Promise((ok, fail) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = fail; document.head.appendChild(s); });
 }
