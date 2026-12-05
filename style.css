@@ -26,7 +26,8 @@ main.wrap{padding-bottom:calc(var(--s6) + 58px + env(safe-area-inset-bottom))}
 
 @media (min-width:900px){
   .tabs{display:none !important}
-  main.wrap{margin-left:max(240px, calc((100vw - 640px) / 2)); padding-bottom:var(--s6)}
+  /* centre the content in the space RIGHT of the 240px sidebar */
+  main.wrap{--maxw:640px; max-width:var(--maxw); margin-left:calc(240px + max(0px, (100vw - 240px - var(--maxw)) / 2)); padding-bottom:var(--s6)}
 }
 @media (max-width:899px){ .side{display:none !important} }
 
@@ -103,6 +104,7 @@ main.wrap{padding-bottom:calc(var(--s6) + 58px + env(safe-area-inset-bottom))}
 .hero{margin:0 0 12px}
 .hero-v{font-size:var(--fs-lg); font-weight:700; letter-spacing:-.025em; line-height:1.1; font-variant-numeric:tabular-nums}
 .hero-k{color:var(--muted); font-size:var(--fs-sm); margin-top:2px}
+.hero-back{display:block; margin-top:6px; font-size:var(--fs-xs); color:var(--warn); cursor:pointer}
 .trend{font-weight:600; font-variant-numeric:tabular-nums}
 .trend small{color:var(--muted); font-weight:400; font-size:var(--fs-xs)}
 .trend.up{color:var(--warn)}
@@ -119,14 +121,17 @@ main.wrap{padding-bottom:calc(var(--s6) + 58px + env(safe-area-inset-bottom))}
 .cv small{display:block; color:var(--muted); font-weight:400; font-size:11px; line-height:1}
 .cbar:active{opacity:.6}
 
-/* columns */
+/* columns: fixed 160px plot, fixed 11px text */
+.cc{padding:12px var(--s2) 10px}
+.cc-max{font-size:11px; color:var(--muted); margin-bottom:4px; font-variant-numeric:tabular-nums}
+.cc-plot{display:flex; align-items:flex-end; gap:8px; height:160px; border-bottom:1px solid var(--line)}
+.cc.dense .cc-plot, .cc.dense .cc-axis{gap:2px}
+.cc-col{flex:1; height:100%; display:flex; align-items:flex-end; padding:0; border:0; background:none; cursor:pointer; min-width:0}
+.cc-col i{display:block; width:100%; max-width:56px; margin:0 auto; border-radius:4px 4px 0 0; background:var(--accent)}
+.cc-col.sel i{background:var(--ink)}
+.cc-axis{display:flex; gap:8px; margin-top:6px}
+.cc-axis span{flex:1; min-width:0; text-align:center; font-size:11px; color:var(--muted); white-space:nowrap; overflow:visible}
 .label .col-read{float:right; text-transform:none; letter-spacing:0; color:var(--ink); font-weight:600}
-.cols{display:block; width:100%; height:auto}
-.cols path{fill:var(--accent)}
-.cols .col{cursor:pointer}
-.cols .col.sel path{fill:var(--ink)}
-.cols text{fill:var(--muted); font-size:9px; font-family:var(--font)}
-.cols .axis{stroke:var(--line); stroke-width:1}
 
 /* action tiles */
 .tiles.act{margin-bottom:var(--s2)}
@@ -135,12 +140,19 @@ main.wrap{padding-bottom:calc(var(--s6) + 58px + env(safe-area-inset-bottom))}
 .act-tile .chev{float:right; font-size:17px; line-height:1}
 .act-tile:active{opacity:.6}
 
-/* Laptop: Spending gets two columns (where | when + tiles) */
-@media (min-width:900px){
-  main.wrap:has(> section[data-view=spending]:not(.hidden)){max-width:1040px}
-  .sp-grid{display:grid; grid-template-columns:1fr 1fr; gap:var(--s3); align-items:start}
-}
 
-/* ---------- Search ---------- */
-.seg.scope{margin:-8px 0 var(--s2)}
-#searchSum{margin:0 0 var(--s1)}
+/* ---------- Spending layout: decided by the space the dashboard HAS (container), not the screen ----------
+   narrow  (< 600px)  : phone   — one column; tiles 2×2
+   medium  (600–899)  : tablet / laptop with sidebar — one column; tiles in one row of 4
+   wide    (≥ 900px)  : big laptop / desktop — two columns: Where | When + tiles                         */
+@media (min-width:900px){ main.wrap:has(> section[data-view=spending]:not(.hidden)){--maxw:1080px} }
+#spDash{container-type:inline-size}
+.sp-grid{display:block}
+@container (min-width:600px){
+  .tiles.act{grid-template-columns:repeat(4, 1fr)}
+  .cbar{grid-template-columns:minmax(0, 32%) 1fr auto; min-height:36px}
+}
+@container (min-width:900px){
+  .sp-grid{display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:var(--s3); align-items:start}
+  .tiles.act{grid-template-columns:1fr 1fr}
+}

@@ -317,8 +317,13 @@ async function renderSpending() {
   const inPeriod = data.slice(0, ms.length).map((rows) => rows.filter(isSpend));
   const prev = data.slice(ms.length).map((rows) => rows.filter(isSpend)).filter((r) => r.length);
   const rows = inPeriod.flat();
-  const total = sumNet(rows);
   if (!rows.length) { $("spDash").innerHTML = `<p class="empty">No spending in ${periodLabel()}.</p>`; return; }
+  // "Spent" = sum of categories where you paid more than you got back. A category with MORE money back than
+  // spending (e.g. a big credit marked as refund) isn't spending — show it separately so you can check it.
+  const allCats = groupBy(rows, (r) => r.category || "Needs review");
+  const total = allCats.filter((g) => g.total > 0).reduce((a, g) => a + g.total, 0);
+  const backCats = allCats.filter((g) => g.total < 0);
+  const back = -backCats.reduce((a, g) => a + g.total, 0);
 
   // 1. How much — vs usual (month: same days of the 3 months before; period: avg per month)
   let compare = "";
@@ -335,7 +340,7 @@ async function renderSpending() {
   }
 
   // 2. Where — top 5 + Other
-  const cats = groupBy(rows, (r) => r.category || "Needs review").filter((g) => g.total > 0);
+  const cats = allCats.filter((g) => g.total > 0);
   const top = cats.slice(0, 5), rest = cats.slice(5);
   if (rest.length) top.push({ key: "Other", total: rest.reduce((a, g) => a + g.total, 0), other: rest.length });
   const max = Math.max(...top.map((g) => g.total));
@@ -361,7 +366,8 @@ async function renderSpending() {
   const risingTop = ((await findRising(lastRows, rm)) || [])[0];
 
   $("spDash").innerHTML = `
-    <div class="hero"><div class="hero-v">${rs(Math.round(total))}</div><div class="hero-k">${compare}</div></div>
+    <div class="hero"><div class="hero-v">${rs(Math.round(total))}</div><div class="hero-k">${compare}</div>
+      ${back >= 1 ? `<a class="hero-back" data-go="cat/${encodeURIComponent(backCats[backCats.length - 1].key)}">+${rs(Math.round(back))} came back in ${esc(backCats.map((g) => g.key).join(", "))} — more than was spent there. Check it ›</a>` : ""}</div>
 
     <div class="sp-grid"><div>
     <p class="label">Where it went</p>
@@ -387,21 +393,18 @@ async function renderSpending() {
 const actTile = (go, k, v, sub) => `<div class="tile act-tile" data-go="${go}" role="button" tabindex="0">
   <div class="k">${k} <span class="chev">›</span></div><div class="v sm">${v}</div><div class="k">${sub}</div></div>`;
 
-// Column chart (SVG). One series, one color; tap a column → readout above shows its value.
+// Column chart — plain HTML, FIXED height and text size at every screen width (only bar widths change).
+// One series, one color; tap a column → readout above shows its value.
 function columns(cols) {
-  const W = 340, H = 100, top = 14, base = H - 16, n = cols.length, gap = n > 15 ? 2 : 6;
-  const bw = (W - gap * (n - 1)) / n, max = Math.max(...cols.map((c) => c.v), 1);
-  const bars = cols.map((c, i) => {
-    const x = i * (bw + gap), h = c.v > 0 ? Math.max(2, ((base - top) * c.v) / max) : 0, y = base - h, r = Math.min(4, bw / 2, h);
-    const tip = esc(`${c.tip}: ${rs(Math.round(c.v))}`);
-    return `<g data-col="${tip}" class="col">
-      <rect x="${x}" y="${top}" width="${bw}" height="${base - top}" fill="transparent"/>
-      ${h ? `<path d="M${x},${base} V${y + r} Q${x},${y} ${x + r},${y} H${x + bw - r} Q${x + bw},${y} ${x + bw},${y + r} V${base} Z"/>` : ""}
-      ${c.tick ? `<text x="${x + bw / 2}" y="${H - 4}" text-anchor="middle">${esc(c.label)}</text>` : ""}</g>`;
-  }).join("");
-  return `<svg class="cols" viewBox="0 0 ${W} ${H}" role="img" aria-label="Spending over time">
-    <text x="0" y="9" class="ymax">${rsShort(max)}</text>
-    <line x1="0" x2="${W}" y1="${base}" y2="${base}" class="axis"/>${bars}</svg>`;
+  const max = Math.max(...cols.map((c) => c.v), 1);
+  const dense = cols.length > 15;
+  return `<div class="cc ${dense ? "dense" : ""}" role="img" aria-label="Spending over time">
+    <div class="cc-max">${rsShort(max)}</div>
+    <div class="cc-plot">${cols.map((c) => `
+      <button class="cc-col" data-col="${esc(`${c.tip}: ${rs(Math.round(c.v))}`)}" aria-label="${esc(`${c.tip}: ${rs(Math.round(c.v))}`)}">
+        <i style="height:${c.v > 0 ? Math.max(2, (c.v / max) * 100) : 0}%"></i></button>`).join("")}</div>
+    <div class="cc-axis">${cols.map((c) => `<span>${c.tick ? esc(c.label) : ""}</span>`).join("")}</div>
+  </div>`;
 }
 
 // ---------- Detail lists (behind the tiles / bars) ----------
@@ -420,9 +423,11 @@ async function renderSpDetail(what) {
     listBars(groupBy(inCat, payeeOf).filter((g) => g.total > 0), (g) => `${g.n}×`);
     $("spBody").insertAdjacentHTML("beforeend", spPeriod === 1 ? `<a class="btn" style="width:100%" data-search="${esc(cat === "Needs review" ? "" : cat)}">See each payment</a>` : "");
   } else if (what === "all") {
+    const pos = groupBy(rows, (r) => r.category || "Needs review").filter((g) => g.total > 0);
+    const spent = pos.reduce((a, g) => a + g.total, 0);
     $("spdTitle").textContent = "All categories";
-    sub(`${rs(Math.round(total))} in ${periodLabel()}`);
-    listBars(groupBy(rows, (r) => r.category || "Needs review").filter((g) => g.total > 0), (g) => pct(g.total, total) + "%", (g) => "cat/" + encodeURIComponent(g.key));
+    sub(`${rs(Math.round(spent))} spent in ${periodLabel()}`);
+    listBars(pos, (g) => pct(g.total, spent) + "%", (g) => "cat/" + encodeURIComponent(g.key));
   } else if (what === "payee") {
     $("spdTitle").textContent = "Payees";
     sub(`Top 25 in ${periodLabel()}`);
