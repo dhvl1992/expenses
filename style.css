@@ -96,25 +96,47 @@ main.wrap{padding-bottom:calc(var(--s6) + 58px + env(safe-area-inset-bottom))}
 .newcat .input{flex:1}
 .newcat .btn{min-height:44px; padding:0 16px}
 
-/* ---------- Spending ---------- */
-#spView{margin-bottom:var(--s2)}
-.sp-sum{margin:0 0 var(--s2); color:var(--ink); font-weight:600}
-.bars{padding:var(--s1) var(--s2)}
-.bar-row{padding:12px 0; border-bottom:.5px solid var(--line); cursor:pointer}
-.drill:last-child .bar-row, .bars > .bar-row:last-child{border-bottom:0}
-.bar-top{display:flex; justify-content:space-between; gap:12px; align-items:baseline}
-.bar-name{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-.bar-val{flex:none; font-weight:600; font-variant-numeric:tabular-nums}
-.bar-val small, .trend small{color:var(--muted); font-weight:400; font-size:var(--fs-xs)}
-.bar{height:6px; margin-top:6px; border-radius:var(--r-pill); background:var(--soft); overflow:hidden}
-.bar i{display:block; height:100%; border-radius:var(--r-pill); background:var(--accent)}
-.bar-sub{display:block; margin-top:4px; color:var(--muted); font-size:var(--fs-xs)}
-.drill-body{display:none; padding:0 0 12px 12px; border-bottom:.5px solid var(--line)}
-.drill.open .drill-body{display:block}
-.drill.open .bar-row{border-bottom:0}
-.mini{display:flex; justify-content:space-between; gap:12px; min-height:36px; align-items:center; font-size:var(--fs-sm); cursor:pointer}
-.mini small{color:var(--muted)}
-.mini.link{color:var(--accent); text-decoration:none}
-.trend{flex:none; font-weight:600; font-variant-numeric:tabular-nums}
+/* ---------- Spending dashboard ---------- */
+#spPeriod{margin:var(--s1) 0 4px}
+.month.big b{font-size:22px; font-weight:700; letter-spacing:-.02em}
+.sr-only{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0)}
+.hero{margin:0 0 12px}
+.hero-v{font-size:var(--fs-lg); font-weight:700; letter-spacing:-.025em; line-height:1.1; font-variant-numeric:tabular-nums}
+.hero-k{color:var(--muted); font-size:var(--fs-sm); margin-top:2px}
+.trend{font-weight:600; font-variant-numeric:tabular-nums}
+.trend small{color:var(--muted); font-weight:400; font-size:var(--fs-xs)}
 .trend.up{color:var(--warn)}
 .trend.down{color:var(--good)}
+
+/* one-line bars: name · bar · value */
+.cbars{padding:6px var(--s2); margin-bottom:12px}
+.cbar{display:grid; grid-template-columns:minmax(0, 38%) 1fr auto; align-items:center; gap:10px; min-height:34px; cursor:pointer}
+.cn{font-size:var(--fs-sm); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.cn small{color:var(--muted); font-size:var(--fs-xs)}
+.ct{height:8px; border-radius:var(--r-pill); background:var(--soft); overflow:hidden}
+.ct i{display:block; height:100%; border-radius:var(--r-pill); background:var(--accent)}
+.cv{font-size:var(--fs-sm); font-weight:600; font-variant-numeric:tabular-nums; text-align:right; min-width:64px}
+.cv small{display:block; color:var(--muted); font-weight:400; font-size:11px; line-height:1}
+.cbar:active{opacity:.6}
+
+/* columns */
+.label .col-read{float:right; text-transform:none; letter-spacing:0; color:var(--ink); font-weight:600}
+.cols{display:block; width:100%; height:auto}
+.cols path{fill:var(--accent)}
+.cols .col{cursor:pointer}
+.cols .col.sel path{fill:var(--ink)}
+.cols text{fill:var(--muted); font-size:9px; font-family:var(--font)}
+.cols .axis{stroke:var(--line); stroke-width:1}
+
+/* action tiles */
+.tiles.act{margin-bottom:var(--s2)}
+.act-tile{cursor:pointer; padding:12px var(--s2)}
+.act-tile .v.sm{font-size:17px; margin:2px 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.act-tile .chev{float:right; font-size:17px; line-height:1}
+.act-tile:active{opacity:.6}
+
+/* Laptop: Spending gets two columns (where | when + tiles) */
+@media (min-width:900px){
+  main.wrap:has(> section[data-view=spending]:not(.hidden)){max-width:1040px}
+  .sp-grid{display:grid; grid-template-columns:1fr 1fr; gap:var(--s3); align-items:start}
+}

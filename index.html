@@ -52,16 +52,22 @@
   </section>
 
   <section data-view="spending" class="hidden">
-    <h1 class="title">Spending</h1>
-    <div class="month" data-month></div>
-    <div class="seg" id="spView">
-      <button data-sp="category" class="on">Category</button>
-      <button data-sp="payee">Payee</button>
-      <button data-sp="leaks">Leaks</button>
-      <button data-sp="rising">Rising</button>
-      <button data-sp="repeats">Repeats</button>
+    <h1 class="sr-only">Spending</h1>
+    <div class="seg" id="spPeriod">
+      <button data-p="1" class="on">Month</button>
+      <button data-p="3">3 months</button>
+      <button data-p="6">6 months</button>
+      <button data-p="12">Year</button>
     </div>
-    <p class="sub sp-sum" id="spSummary"></p>
+    <div class="month big" data-month></div>
+    <div id="spDash"></div>
+  </section>
+
+  <!-- Detail lists behind the dashboard: #spending/payee, /leaks, /rising, /repeats, /all, /cat/<name> -->
+  <section data-view="spdetail" class="hidden">
+    <a class="back" href="#spending">‹ Spending</a>
+    <h1 class="title" id="spdTitle"></h1>
+    <p class="sub" id="spdSub"></p>
     <div id="spBody"></div>
   </section>
 
