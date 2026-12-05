@@ -22,7 +22,7 @@ const CATEGORIES = {
   expense:    ["Food & Dining", "Groceries", "Fuel & Commute", "Travel & Trips", "Bills & Recharge", "Subscriptions",
                "Shopping", "Health", "Insurance", "Education", "Home & Family", "Functions & Festivals", "Entertainment",
                "Gifts & Help", "Cash spends", "Other"],
-  income:     ["Salary", "Interest", "Other income"],
+  income:     ["Salary", "DA difference", "Arrears", "Interest", "Other income"],
   investment: ["SIP / Mutual fund", "ETF", "Stocks", "PPF / NPS", "FD / RD"],
   transfer:   ["Own account", "Friends (lend / settle)"],
 };
@@ -31,6 +31,8 @@ const CATEGORY_HELP = {
   "Travel & Trips": "Trips. If someone pays back their share, mark that as money back here",
   "Cash spends": "Paying back cash you borrowed and already spent",
   "Insurance": "Health, car, term insurance premiums",
+  "DA difference": "One-off DA hike back-pay. Kept apart from Salary so a normal month stays clear",
+  "Arrears": "Back-pay for past months (pay fixation, increments). Kept apart from Salary",
   "Functions & Festivals": "Pooja, weddings, Diwali — one-off events. Keeps your normal month clean",
   "Gifts & Help": "Money given that won't come back",
   "Friends (lend / settle)": "Money that will come back, or settling a loan — not spending",
@@ -210,7 +212,10 @@ function wireEvents() {
     const b = e.target.closest("button"); if (b) setGroupType(b.dataset.type);
   });
   $("groupCategory").addEventListener("change", showCategoryHelp);
-  $("fCategory").addEventListener("change", () => $("fNewCat").classList.toggle("hidden", $("fCategory").value !== NEW));
+  $("fCategory").addEventListener("change", () => {
+    $("fNewCat").classList.toggle("hidden", $("fCategory").value !== NEW);
+    $("fHelp").textContent = CATEGORY_HELP[$("fCategory").value] || "";
+  });
   $("fNewCat").querySelector("button").addEventListener("click", () => addCategory(formType, $("fCategory"), $("fNewCat")));
   $("gNewCat").querySelector("button").addEventListener("click", () => addCategory(groupType, $("groupCategory"), $("gNewCat")));
   $("groupSave").addEventListener("click", saveGroup);
@@ -705,6 +710,7 @@ function setFormType(type, keepCategory) {
   formType = type;
   $("formType").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.type === type));
   $("fCategory").innerHTML = catOptions(type, keepCategory);
+  $("fHelp").textContent = CATEGORY_HELP[$("fCategory").value] || "";
   $("fNewCat").classList.add("hidden");
   $("fPayeeLabel").textContent = PAYEE_LABEL[type];
   $("fRefundLabel").classList.toggle("hidden", type !== "expense");
